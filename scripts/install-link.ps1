@@ -95,6 +95,13 @@ function Remove-DanglingLinks {
     }
 }
 
+function Test-DeveloperModeOff {
+    $isElevated = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    if ($isElevated) { return $false }
+    $devMode = Get-ItemProperty -LiteralPath "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock" -Name AllowDevelopmentWithoutDevLicense -ErrorAction SilentlyContinue
+    return -not ($devMode -and $devMode.AllowDevelopmentWithoutDevLicense -eq 1)
+}
+
 function Add-AgentEntries {
     [CmdletBinding()]
     param (
@@ -119,7 +126,15 @@ function Add-AgentEntries {
             continue
         }
         Write-Host "Creating symlink: $linkPath -> $($entry.FullName)"
-        New-Item -ItemType SymbolicLink -Path $linkPath -Target $entry.FullName | Out-Null
+        try {
+            New-Item -ItemType SymbolicLink -Path $linkPath -Target $entry.FullName | Out-Null
+        }
+        catch {
+            if (-not (Test-DeveloperModeOff)) { throw }
+            [Console]::Error.WriteLine('Switch to enable "Developer Mode", then run this script again.')
+            Start-Process ms-settings:developers
+            throw
+        }
     }
 }
 
