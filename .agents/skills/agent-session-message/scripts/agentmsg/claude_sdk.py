@@ -18,12 +18,14 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import socket
 import tempfile
 import time
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
+
+from .endpoint import LocalPath
+from .errors import SendError
 
 SDK = "claude"
 SESSIONS_DIR = Path.home() / ".claude" / "sessions"
@@ -37,10 +39,6 @@ LINE_LIMIT = 1_048_576
 DEDUP_SECONDS = 30.0
 #: Bodies recently written to each inbox, shared by every agentmsg process on this machine.
 _RECENT = Path(tempfile.gettempdir()) / "agentmsg-claude-recent.json"
-
-
-class SendError(RuntimeError):
-    pass
 
 
 @dataclass(frozen=True)
@@ -137,18 +135,6 @@ def _frame(token: str, message_id: str, text: str, priority: str) -> bytes:
     return f"{json.dumps(auth)}\n{json.dumps(message)}\n".encode("utf-8")
 
 
-def _write_inbox(address: str, frame: bytes) -> None:
-    """The inbox is a named pipe on Windows and a Unix socket elsewhere."""
-    if os.name == "nt":
-        with open(address, "r+b", buffering=0) as pipe:
-            pipe.write(frame)
-        return
-    with socket.socket(socket.AF_UNIX) as sock:
-        sock.settimeout(15.0)
-        sock.connect(address)
-        sock.sendall(frame)
-
-
 def send(session_id: str, text: str, *, priority: str = "now") -> str:
     """Write *text* to the session's inbox. Returns the message id.
 
@@ -176,7 +162,11 @@ def send(session_id: str, text: str, *, priority: str = "now") -> str:
             f"message is {len(frame)} bytes and the inbox drops anything over {LINE_LIMIT}"
         )
     try:
-        _write_inbox(session.address, frame)
+        stream = LocalPath(session.address).connect(15.0)
+        try:
+            stream.sendall(frame)
+        finally:
+            stream.close()
     except OSError as exc:
         raise SendError(f"cannot write to {session.address}: {exc}") from exc
     _remember(session_id, text)
