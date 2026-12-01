@@ -20,6 +20,7 @@ A sender that cannot be identified still gets its message through, marked as not
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 
 
@@ -37,6 +38,7 @@ def compose(text: str, sender: Sender | None, agentmsg: str) -> str:
         header = ["Message from an unidentified sender",
                   "Reply: not possible; the sender could not be identified."]
     else:
+        python = "python" if os.name == "nt" else "python3"
         header = [f"Message from {sender.name or 'unnamed'}@{sender.sdk}",
-                  f'Reply with: `python "{agentmsg}" {sender.sdk} send {sender.id} "<message>"`']
+                  f'Reply with: `{python} "{agentmsg}" {sender.sdk} send {sender.id} "<message>"`']
     return "\n".join([*header, "---", text])

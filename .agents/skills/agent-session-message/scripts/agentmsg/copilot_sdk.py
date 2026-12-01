@@ -9,7 +9,8 @@ One runtime, three hosts. Each publishes its sessions differently, so a search c
 
     app     the desktop app       WebSocket over TCP, ~/.copilot/run/{ws.port,ws.token}
     cli     the standalone CLI    JSON-RPC over TCP with LSP framing, only with --ui-server
-    vscode  VS Code's agent host  WebSocket over a named pipe, speaking AHP
+    vscode  VS Code's agent host  WebSocket over a named pipe (Windows) or TCP (Remote-SSH Linux),
+                                  speaking AHP
 
 VS Code has two harnesses. Only the Copilot harness, whose agent host runs this runtime and names
 sessions ``ahp-session:/<uuid>``, has an addressable session; the local harness has none.
@@ -19,7 +20,8 @@ the embedded JSON-RPC server is created only as ``t.uiServer ? {...} : undefined
 with no environment binding and no settings key. The App and VS Code satisfy it themselves by
 spawning ``copilot --server --stdio``; a CLI a person started by hand has no RPC surface.
 
-Standard library only. Windows only.
+Standard library only. The app and cli hosts use Windows ``netstat``; the vscode host also works
+on Linux, where an agent host runs for a Remote-SSH window.
 """
 
 from __future__ import annotations
@@ -33,6 +35,7 @@ import re
 import socket
 import struct
 import subprocess
+import sys
 import threading
 import time
 import uuid
@@ -316,6 +319,13 @@ def _cli_endpoints() -> list[tuple[str, int]]:
     }
     if not pids:
         return []
+    return _tcp_listeners(pids)
+
+
+def _tcp_listeners(pids: set[int]) -> list[tuple[str, int]]:
+    """(host, port) of every TCP listener owned by one of ``pids``."""
+    if os.name != "nt":
+        return _tcp_listeners_ss(pids)
     try:
         out = subprocess.run(["netstat", "-ano", "-p", "TCP"], capture_output=True, text=True,
                              timeout=20).stdout
@@ -330,6 +340,25 @@ def _cli_endpoints() -> list[tuple[str, int]]:
             continue
         host, _, port = parts[1].rpartition(":")
         if int(parts[4]) in pids and port.isdigit():
+            endpoints.append((host.strip("[]"), int(port)))
+    return endpoints
+
+
+def _tcp_listeners_ss(pids: set[int]) -> list[tuple[str, int]]:
+    try:
+        out = subprocess.run(["ss", "-H", "-ltnp"], capture_output=True, text=True,
+                             timeout=20).stdout
+    except (OSError, subprocess.SubprocessError):
+        return []
+    endpoints = []
+    for line in out.splitlines():
+        # State, Recv-Q, Send-Q, Local Address:Port, Peer, then users:(("name",pid=N,fd=M)).
+        parts = line.split()
+        if len(parts) < 6:
+            continue
+        owners = {int(p) for p in re.findall(r"pid=(\d+)", parts[5])}
+        host, _, port = parts[3].rpartition(":")
+        if owners & pids and port.isdigit():
             endpoints.append((host.strip("[]"), int(port)))
     return endpoints
 
@@ -401,12 +430,24 @@ def _cli_send(session: Session, text: str, mode: str) -> str:
 # --------------------------------------------------------------------------- #
 # host: VS Code's agent host (the Copilot harness)
 # --------------------------------------------------------------------------- #
+def _user_data_roots() -> list[Path]:
+    """Where VS Code keeps user data, which homes the agent-host endpoint registry."""
+    if os.environ.get("AGENTMSG_USER_DATA_DIR"):
+        return [Path(os.environ["AGENTMSG_USER_DATA_DIR"])]
+    if os.name == "nt":
+        base = Path(os.environ["APPDATA"]) if os.environ.get("APPDATA") else None
+    elif sys.platform == "darwin":
+        base = Path.home() / "Library" / "Application Support"
+    else:
+        base = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+    return [base / product for product in _VSCODE_PRODUCTS] if base else []
+
+
 def _vscode_entries() -> list[dict[str, Any]]:
     """One endpoint record per running VS Code window's agent host."""
-    appdata = Path(os.environ["APPDATA"])
     entries = []
-    for product in _VSCODE_PRODUCTS:
-        for path in sorted((appdata / product / "agent-host/local-endpoint/entries").glob("*.json")):
+    for root in _user_data_roots():
+        for path in sorted((root / "agent-host/local-endpoint/entries").glob("*.json")):
             try:
                 entry = json.loads(path.read_text(encoding="utf-8"))
             except (OSError, ValueError):
@@ -417,8 +458,19 @@ def _vscode_entries() -> list[dict[str, Any]]:
 
 
 def _vscode_connect(entry: dict[str, Any], timeout: float = 15.0) -> _WebSocket:
-    pipe = open(entry["endpoint"]["path"], "r+b", buffering=0)
-    return _WebSocket(pipe, "localhost", f"/?tkn={entry['connectionToken']}", timeout=timeout)
+    endpoint = entry["endpoint"]
+    path = f"/?tkn={entry['connectionToken']}"
+    if endpoint.get("type") == "tcp":
+        host, port = endpoint["host"], int(endpoint["port"])
+        sock = socket.create_connection((host, port), timeout=timeout)
+        return _WebSocket(sock, f"{host}:{port}", path, timeout=timeout)
+    if os.name != "nt":
+        sock = socket.socket(socket.AF_UNIX)
+        sock.settimeout(timeout)
+        sock.connect(endpoint["path"])
+        return _WebSocket(sock, "localhost", path, timeout=timeout)
+    pipe = open(endpoint["path"], "r+b", buffering=0)
+    return _WebSocket(pipe, "localhost", path, timeout=timeout)
 
 
 class _Ahp:
