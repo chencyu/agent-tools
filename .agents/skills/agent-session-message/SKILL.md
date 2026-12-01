@@ -1,7 +1,7 @@
 ---
 name: agent-session-message
 description: Must load before messaging another agent session. Do not message another agent session without this skill.
-compatibility: Windows. Requires Python 3.10+ and a live target session on the same machine.
+compatibility: Windows or Linux. Requires Python 3.10+ and a live target session on the same machine.
 ---
 
 Use built-in tool instead of this skill while sender/recipient sessions are in same harness.

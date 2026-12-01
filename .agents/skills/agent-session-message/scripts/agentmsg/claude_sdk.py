@@ -6,11 +6,11 @@ Two operations, matching :mod:`copilot_sdk`:
     send(session_id, text, priority=...)  write a message to the inbox; returns its id
 
 Claude Code publishes one record per live session under ``~/.claude/sessions/<pid>.json``,
-naming the named pipe its inbox listens on. The token for that pipe is NOT in the record: it
-lives in a sibling ``<pid>.<sha256 of the lowercased pipe path>.key``. A message is one auth line
-and one message line, newline-delimited, over that pipe.
+naming the inbox it listens on: a named pipe on Windows, a Unix socket elsewhere. The token for
+that inbox is NOT in the record: it lives in a sibling ``<pid>.<sha256 of the lowercased
+address>.key``. A message is one auth line and one message line, newline-delimited.
 
-Standard library only. Windows only.
+Standard library only.
 """
 
 from __future__ import annotations
@@ -18,6 +18,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import socket
 import tempfile
 import time
 import uuid
@@ -136,6 +137,18 @@ def _frame(token: str, message_id: str, text: str, priority: str) -> bytes:
     return f"{json.dumps(auth)}\n{json.dumps(message)}\n".encode("utf-8")
 
 
+def _write_inbox(address: str, frame: bytes) -> None:
+    """The inbox is a named pipe on Windows and a Unix socket elsewhere."""
+    if os.name == "nt":
+        with open(address, "r+b", buffering=0) as pipe:
+            pipe.write(frame)
+        return
+    with socket.socket(socket.AF_UNIX) as sock:
+        sock.settimeout(15.0)
+        sock.connect(address)
+        sock.sendall(frame)
+
+
 def send(session_id: str, text: str, *, priority: str = "now") -> str:
     """Write *text* to the session's inbox. Returns the message id.
 
@@ -163,8 +176,7 @@ def send(session_id: str, text: str, *, priority: str = "now") -> str:
             f"message is {len(frame)} bytes and the inbox drops anything over {LINE_LIMIT}"
         )
     try:
-        with open(session.address, "r+b", buffering=0) as pipe:
-            pipe.write(frame)
+        _write_inbox(session.address, frame)
     except OSError as exc:
         raise SendError(f"cannot write to {session.address}: {exc}") from exc
     _remember(session_id, text)
