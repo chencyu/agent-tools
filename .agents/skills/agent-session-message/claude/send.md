@@ -1,7 +1,7 @@
 # claude send
 
 ```
-python <skill>/scripts/agentmsg claude send <id> "text" [--priority now|next|later] [--json]
+python scripts/agentmsg claude send <id> "text" [--priority now|next|later] [--json]
 ```
 
 The sender header is added for you; see the skill's main page.

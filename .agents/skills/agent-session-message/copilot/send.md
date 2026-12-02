@@ -1,7 +1,7 @@
 # copilot send
 
 ```
-python <skill>/scripts/agentmsg copilot send <id> "text" [--mode immediate|enqueue] [--json]
+python scripts/agentmsg copilot send <id> "text" [--mode immediate|enqueue] [--json]
 ```
 
 The sender header is added for you; see the skill's main page.

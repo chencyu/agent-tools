@@ -6,17 +6,17 @@ compatibility: Windows only; Claude Code or Copilot CLI launched from an interac
 
 # Relaunch Session
 
-The agent exits gracefully on Ctrl+C, which on Windows exists only as a console control event on the console the agent runs in; the tool shell sits on a different, hidden console. A restart is the launching shell running the launch again with `--resume <this session>`. `scripts/restart.ps1` (relative to this skill's directory) does both: it starts a windowless worker that, once the tool call running the script has finished, sends Ctrl+C to the agent's console until the agent exits and, once it is gone, types the relaunch line into the launching PowerShell prompt. Input typed while that shell is still returning to its prompt can be discarded, so the worker first types a probe key and sends the line only after the shell has echoed it.
+The agent exits gracefully on Ctrl+C, which on Windows exists only as a console control event on the console the agent runs in; the tool shell sits on a different, hidden console. A restart is the launching shell running the launch again with `--resume <this session>`. `scripts/restart.ps1` does both: it starts a windowless worker that, once the tool call running the script has finished, sends Ctrl+C to the agent's console until the agent exits and, once it is gone, types the relaunch line into the launching PowerShell prompt. Input typed while that shell is still returning to its prompt can be discarded, so the worker first types a probe key and sends the line only after the shell has echoed it.
 
 `<sdk>` is `claude` or `copilot`, always named by the caller and never detected.
 
 ## Run
 
-- Restart: `& "<skill dir>\scripts\restart.ps1" <sdk>`
-- Restart and keep working: `& "<skill dir>\scripts\restart.ps1" <sdk> -Prompt '<next step>'`. The text arrives as the resumed session's first user message, so the agent continues without the user; name the concrete next step: the resumed agent sees the full history but takes this message as its turn's instruction. Any text, including newlines and non-ASCII, passes intact.
+- Restart: `& "scripts\restart.ps1" <sdk>`
+- Restart and keep working: `& "scripts\restart.ps1" <sdk> -Prompt '<next step>'`. The text arrives as the resumed session's first user message, so the agent continues without the user; name the concrete next step: the resumed agent sees the full history but takes this message as its turn's instruction. Any text, including newlines and non-ASCII, passes intact.
 - Restart with added options: `-ExtraArgs '<option>', '<value>', ...`. They follow the kept launch args, so the agent's own parser settles a repeat: a single-value option takes the added value, a repeatable one keeps both. An original arg cannot be removed. Pass nothing but options, each with its values. Positionals, `--`, session-selection options, and those your sdk page lists are rejected before the agent exits.
 - Relaunch later: add `-DelaySeconds <n>`. The launching shell waits between the exit and the relaunch, shows the user the relaunch time, and cancels the relaunch if the user presses Ctrl+C during the wait.
-- Exit without relaunch: `& "<skill dir>\scripts\restart.ps1" <sdk> -ExitOnly`
+- Exit without relaunch: `& "scripts\restart.ps1" <sdk> -ExitOnly`
 
 Make it the last tool call of the turn and say everything to the user before it: the exit follows the call's return and cuts off whatever comes after.
 

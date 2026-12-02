@@ -14,11 +14,11 @@ Claude Code <---> Claude Code: `SendMessage`
 Send a message to another live agent session. The recipient takes it as a user turn through its own runtime; nothing is installed, configured, or run on its side.
 
 ```shell
-python  <skill>/scripts/agentmsg <sdk> <command> [args] # Windows
-python3 <skill>/scripts/agentmsg <sdk> <command> [args] # Linux
+python  scripts/agentmsg <sdk> <command> [args] # Windows
+python3 scripts/agentmsg <sdk> <command> [args] # Linux
 ```
 
-`<skill>` is this skill's base directory, stated at the top of this skill's context. `<sdk>` is `claude` or `copilot`, always named by the caller and never detected.
+`<sdk>` is `claude` or `copilot`, always named by the caller and never detected.
 
 ## The header is written for you
 

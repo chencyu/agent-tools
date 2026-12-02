@@ -1,7 +1,7 @@
 # claude list
 
 ```
-python <skill>/scripts/agentmsg claude list [--name NAME] [--json]
+python scripts/agentmsg claude list [--name NAME] [--json]
 ```
 
 Each line is `<id>  [claude] '<name>' <status> pid=<pid>`.

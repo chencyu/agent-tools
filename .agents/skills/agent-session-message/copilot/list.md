@@ -1,7 +1,7 @@
 # copilot list
 
 ```
-python <skill>/scripts/agentmsg copilot list [--name NAME] [--json]
+python scripts/agentmsg copilot list [--name NAME] [--json]
 ```
 
 Each line is `<id>  [copilot/<host>] '<name>' <status>`.
