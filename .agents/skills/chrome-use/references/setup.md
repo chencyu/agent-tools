@@ -4,7 +4,7 @@ Read this at the start of every browser-use task to use the configured browser p
 
 ## Windows launcher
 
-Set the preferred browser once per machine: copy [`scripts/start-browser.example.psd1`](../scripts/start-browser.example.psd1) to `scripts/start-browser.psd1` and set `Browser = 'Chrome'` or `Browser = 'Edge'`. Each key there names a launcher parameter and supplies its value whenever that parameter is omitted. Without the file or its `Browser` key, the launcher uses the system default browser and fails if that is neither Chrome nor Edge. Then start the launcher without `-Browser`:
+Set the preferred browser once per machine: copy [`scripts/start-browser.example.psd1`](scripts/start-browser.example.psd1) to `scripts/start-browser.psd1` and set `Browser = 'Chrome'` or `Browser = 'Edge'`. Each key there names a launcher parameter and supplies its value whenever that parameter is omitted. Without the file or its `Browser` key, the launcher uses the system default browser and fails if that is neither Chrome nor Edge. Then start the launcher without `-Browser`:
 
 ```powershell
 .\scripts\start-browser.ps1
@@ -41,7 +41,7 @@ The launcher refuses to reuse a port owned by another process or browser profile
 
 ## Linux launcher
 
-Set the preferred browser once per machine: copy [`scripts/start-browser.example.env`](../scripts/start-browser.example.env) to `scripts/start-browser.env` and set `BROWSER=chrome` or `BROWSER=edge`. Each key there names a launcher option and supplies its value whenever that option is omitted. Without the file or its `BROWSER` key, the launcher uses the system default browser, else the only installed one, and stops if both are installed with no default. Then start the launcher without `--browser`:
+Set the preferred browser once per machine: copy [`scripts/start-browser.example.env`](scripts/start-browser.example.env) to `scripts/start-browser.env` and set `BROWSER=chrome` or `BROWSER=edge`. Each key there names a launcher option and supplies its value whenever that option is omitted. Without the file or its `BROWSER` key, the launcher uses the system default browser, else the only installed one, and stops if both are installed with no default. Then start the launcher without `--browser`:
 
 ```bash
 ./scripts/start-browser.sh
@@ -63,4 +63,4 @@ curl -o- "https://raw.githubusercontent.com/nvm-sh/nvm/$nvm_tag/install.sh" | ba
 nvm install --lts
 ```
 
-A shell that does not read `~/.bashrc`, such as a tool-spawned non-interactive shell, needs `\. "$HOME/.nvm/nvm.sh"` before `node` or `chrome-devtools` resolves. Then follow [installation](installation.md).
+A shell that does not read `~/.bashrc`, such as a tool-spawned non-interactive shell, needs `\. "$HOME/.nvm/nvm.sh"` before `node` or `chrome-devtools` resolves. Then follow [installation](references/installation.md).
