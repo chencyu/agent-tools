@@ -1,7 +1,7 @@
 ---
 name: relaunch-session
 description: Must load before exiting or restarting the running agent session. Do not exit or restart this session without this skill.
-compatibility: Claude Code or Copilot CLI launched from an interactive PowerShell prompt on Windows, or from an interactive POSIX shell inside tmux on Linux (Python 3.10+).
+compatibility: Claude Code or Copilot CLI launched from an interactive PowerShell prompt on Windows (a terminal window, or a tmux/psmux pane), or from an interactive POSIX shell inside tmux on Linux (Python 3.10+).
 ---
 
 # Relaunch Session

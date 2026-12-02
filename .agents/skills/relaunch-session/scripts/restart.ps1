@@ -1,7 +1,8 @@
 # Run from an agent's tool shell to restart that session with its launch args. <Sdk> names the
 # agent (claude or copilot); it is never detected. Returns at once; once the tool call running this
 # script has finished, the agent exits gracefully and the same command, resuming this session, is
-# typed into the PowerShell prompt that launched it. -ExtraArgs are options appended to the launch
+# typed into the PowerShell prompt that launched it; inside a tmux (psmux) pane both the exit and
+# the typing go through the pane instead of the agent's console. -ExtraArgs are options appended to the launch
 # args; the agent's own parser resolves any repeats. -Prompt becomes the resumed session's first
 # user message. -DelaySeconds makes the shell wait that long between the exit and the relaunch.
 # -ExitOnly stops after the graceful exit.
@@ -144,6 +145,13 @@ while ($toolCall -and $toolCall.ParentProcessId -ne $agent.ProcessId) {
 if (-not $toolCall) { throw "This shell does not descend from $AgentName (PID $agentPid); run it from a $AgentName tool call." }
 
 $workerArgs = @('-Sdk', $Sdk, '-AgentPid', $agentPid, '-SessionId', $sessionId, '-ToolCallPid', $toolCall.ProcessId)
+# Inside tmux (psmux) the pane carries both the interrupt and the typed line, so the worker skips
+# the console route. The pane counts only if the launching shell is its shell; a stale TMUX_PANE
+# inherited from elsewhere leaves the console route in use.
+if ($env:TMUX_PANE -and (Get-Command tmux -ErrorAction Ignore)) {
+    $paneShell = tmux display-message -p -t $env:TMUX_PANE '#{pane_pid}' 2>$null
+    if ($LASTEXITCODE -eq 0 -and $paneShell -eq $shell.ProcessId) { $workerArgs += '-Pane', $env:TMUX_PANE }
+}
 if ($ExitOnly) { $workerArgs += '-ExitOnly' }
 else {
     # Built here, while the agent runs: its command line is readable only then, and a rejected
