@@ -1,0 +1,131 @@
+"""Started detached by `__main__` so it outlives the tool call that requested the restart.
+
+Outcome of each run is appended to <tmp>/relaunch-session.log as
+`<time> <sdk> <session id> <result> <typed line>`. A failed trust grant adds a line whose result
+is TrustFailed and whose last field is the error. The one argument is the JSON payload of `__main__`.
+"""
+
+import json
+import math
+import os
+import shlex
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+from datetime import datetime
+from pathlib import Path
+
+from .proc import is_alive, read_stat
+from .sdk import Payload, Sdk, load_sdk
+
+LOG = Path(tempfile.gettempdir()) / 'relaunch-session.log'
+FORCE_EXIT_WAIT = 15
+SHELL_READY_TIMEOUT = 30
+POLL = 0.1
+
+
+def log(sdk: Sdk, session_id: str, result: str, line: str = '') -> None:
+    with LOG.open('a', encoding='utf-8') as file:
+        file.write(f'{datetime.now().astimezone().isoformat()} {sdk.name} {session_id} {result} {line}\n')
+
+
+def wait_until_gone(pid: int, seconds: float) -> bool:
+    deadline = time.monotonic() + seconds
+    while is_alive(pid):
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(POLL)
+    return True
+
+
+def exit_agent(sdk: Sdk, pid: int) -> bool:
+    """Interrupts the agent until it exits: each SIGINT advances it one step toward exit (cancel
+    the turn, clear input, confirm), so presses repeat, one interval apart."""
+    for _ in range(sdk.interrupt_presses):
+        try:
+            os.kill(pid, signal.SIGINT)
+        except ProcessLookupError:
+            return True
+        if wait_until_gone(pid, sdk.interrupt_interval):
+            return True
+    return wait_until_gone(pid, FORCE_EXIT_WAIT)
+
+
+def shell_is_reading(shell_pid: int) -> bool:
+    """A shell at its prompt owns its terminal's foreground; keys typed earlier, while the agent
+    still held it, would reach the agent instead. It must stay there for a few polls in a row."""
+    deadline = time.monotonic() + SHELL_READY_TIMEOUT
+    steady = 0
+    while time.monotonic() < deadline:
+        stat = read_stat(shell_pid)
+        if stat is None or stat.state in ('Z', 'X'):
+            return False
+        steady = steady + 1 if stat.pgrp == stat.tpgid else 0
+        if steady >= 3:
+            return True
+        time.sleep(POLL)
+    return False
+
+
+def relaunch_line(sdk: Sdk, resume_args: list[str], prompt_file: str | None, delay: float) -> str:
+    args = ' '.join(shlex.quote(arg) for arg in resume_args)
+    prompt = ''
+    if prompt_file:
+        # The shell reads the prompt from the file and deletes the file while evaluating this
+        # argument, before anything it is passed to runs; the text becomes the agent's first prompt.
+        path = shlex.quote(prompt_file)
+        prompt = sdk.prompt_words(f'"$(cat -- {path}; rm -f -- {path})"')
+    program = shlex.quote(sdk.command())
+    if not delay:
+        return f'command {program} {args}{prompt}'
+    # The shell itself waits, so the delay shows on screen and Ctrl+C there cancels the relaunch.
+    # The prompt is an argument of the wait, so the file is gone even if the wait is cancelled.
+    announce = f'echo "{os.path.basename(sdk.command())} relaunches at $(date -d "+{math.ceil(delay)} seconds" "+%Y-%m-%d %H:%M:%S")"'
+    script = f'{announce}; sleep {delay:g}; exec "$@"'
+    return f'sh -c {shlex.quote(script)} sh {program} {args}{prompt}'
+
+
+def type_into_pane(pane: str, line: str) -> bool:
+    typed = subprocess.run(['tmux', 'send-keys', '-t', pane, '-l', line], capture_output=True)
+    return typed.returncode == 0 and subprocess.run(['tmux', 'send-keys', '-t', pane, 'Enter'], capture_output=True).returncode == 0
+
+
+def main(payload: Payload) -> None:
+    sdk = load_sdk(payload.sdk)
+    session_id = payload.session_id
+    prompt_file = payload.prompt_file
+    line = '' if payload.exit_only else relaunch_line(sdk, list(payload.resume_args), prompt_file, payload.delay)
+    # An interrupt during the requesting tool call would record it as interrupted, so the exit waits
+    # for that call's process to end; the margin covers the agent recording the result after the exit.
+    wait_until_gone(payload.tool_call_pid, float('inf'))
+    time.sleep(0.5)
+    if not exit_agent(sdk, payload.agent_pid):
+        result = 'StillRunning'
+    elif payload.exit_only:
+        result = 'Exited'
+    else:
+        grant_trust(sdk, session_id, list(payload.trust))
+        if not shell_is_reading(payload.shell_pid):
+            result = 'ShellNotReading'
+        else:
+            result = 'Relaunched' if type_into_pane(payload.pane, line) else 'InputFailed'
+    # Only a typed relaunch line consumes the prompt file; on every other outcome nothing will read it.
+    if prompt_file and result != 'Relaunched':
+        Path(prompt_file).unlink(missing_ok=True)
+    log(sdk, session_id, result, line)
+
+
+def grant_trust(sdk: Sdk, session_id: str, items: list[str]) -> None:
+    # A grant that fails still lets the relaunch run; the agent then asks for that trust itself.
+    if not items:
+        return
+    try:
+        sdk.grant_trust(items)
+    except Exception as error:
+        log(sdk, session_id, 'TrustFailed', str(error))
+
+
+if __name__ == '__main__':
+    main(Payload(**json.loads(sys.argv[1])))

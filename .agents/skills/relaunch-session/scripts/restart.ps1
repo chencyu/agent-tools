@@ -7,13 +7,41 @@
 # -ExitOnly stops after the graceful exit.
 param(
     [Parameter(Mandatory, Position = 0)][ValidateSet('claude', 'copilot')][string]$Sdk,
-    [switch]$ExitOnly, [string[]]$ExtraArgs, [string]$Prompt, [ValidateRange('NonNegative')][double]$DelaySeconds
+    [switch]$ExitOnly, [switch]$Result, [string[]]$ExtraArgs, [string]$Prompt, [ValidateRange('NonNegative')][double]$DelaySeconds
 )
 
+if ($Result -and ($ExitOnly -or $ExtraArgs -or $Prompt -or $DelaySeconds)) { throw '-Result only reports; it cannot be combined with other options.' }
 if ($ExitOnly -and ($ExtraArgs -or $Prompt -or $DelaySeconds)) { throw '-ExtraArgs, -Prompt, and -DelaySeconds shape the relaunch; they cannot be combined with -ExitOnly.' }
 
 . "$PSScriptRoot\$Sdk.ps1"
 Add-Type -Path "$PSScriptRoot\SessionConsole.cs"
+
+$ResultMeanings = @{
+    Relaunched      = 'The relaunch line was typed into the shell.'
+    Exited          = 'The agent exited; nothing was relaunched, as requested.'
+    AttachFailed    = 'The agent exited but its console could not be attached; nothing was typed. Tell the user.'
+    StillRunning    = 'The agent did not exit; nothing was typed. Tell the user.'
+    ShellNotReading = 'The agent exited but its shell never returned to a prompt; nothing was typed. Tell the user.'
+    InputFailed     = 'The agent exited but typing the relaunch line failed. Tell the user to relaunch by hand.'
+}
+
+# What the last restart of this session did, from the log the worker writes.
+function Write-RestartResult {
+    $sessionId = Get-AgentSessionId
+    if (-not $sessionId) { throw "No $AgentName session id in this shell's environment; run it from a $AgentName tool call." }
+    $log = "$env:TEMP\relaunch-session.log"
+    $mine = @(if (Test-Path -LiteralPath $log) {
+        Get-Content -LiteralPath $log -Encoding utf8 | ForEach-Object { , ($_ -split ' ', 5) } | Where-Object { $_.Count -ge 4 -and $_[1] -eq $Sdk -and $_[2] -eq $sessionId }
+    })
+    $outcomes = @($mine | Where-Object { $_[3] -ne 'TrustFailed' })
+    if (-not $outcomes) { 'No restart is recorded for this session.'; return }
+    $last = $outcomes[-1]
+    "$($last[0]) $($last[3]): $($ResultMeanings[$last[3]] ?? 'unknown result')"
+    if ($last[3] -eq 'Relaunched' -and (Test-Path -LiteralPath "$env:TEMP\$Sdk-restart-$sessionId.prompt")) { 'The prompt file still exists, so the typed line never ran.' }
+    foreach ($entry in $mine | Where-Object { $_[3] -eq 'TrustFailed' }) { "Trust could not be granted ($($entry[4])); the agent asks for it itself." }
+    if ($last.Count -gt 4 -and $last[4]) { "Typed line: $($last[4])" }
+}
+if ($Result) { Write-RestartResult; return }
 
 # Index one past the values the agent's argument parser would bind to the option at $Start.
 function Get-OptionEnd([string[]]$Tokens, [int]$Start, [string]$Kind) {
@@ -133,6 +161,11 @@ else {
     # so a bad extra value fails this call; granted by the worker after the exit, so the exiting
     # agent cannot overwrite it with the state it holds in memory.
     $trust = @(Get-RelaunchTrust @(Get-ArgGroups $keptArgs $table $exe) $extraGroups)
+    $keptNames = @(Get-ArgGroups $keptArgs $table $exe | ForEach-Object { $_.Names })
+    $repeated = @($extraGroups | ForEach-Object { $_.Names } | Where-Object { $_ -in $keptNames })
+    if ($repeated) { Write-Host "Note: $($repeated -join ', ') was already launched; $AgentName resolves the repeat (a single-value option takes the later value, a repeatable one keeps both)." }
+    if ($extraGroups -and -not $ExtraArgsChecked) { Write-Host "Note: $AgentName cannot check the extra args before exiting; if it refuses them the relaunch fails in the shell after the exit, while the log still reads Relaunched." }
+    if ($trust) { Write-Host "Note: after the exit these are trusted permanently so $AgentName starts without asking: $((Get-TrustTargets $trust) -join ', ')" }
     if ($trust) { $workerArgs += '-Trust', (ConvertTo-WorkerArg $trust) }
 }
 if ($DelaySeconds) { $workerArgs += '-DelaySeconds', $DelaySeconds.ToString([cultureinfo]::InvariantCulture) }

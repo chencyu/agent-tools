@@ -81,6 +81,9 @@ function Get-RelaunchTrust([hashtable[]]$KeptGroups, [hashtable[]]$ExtraGroups) 
 # Runs after copilot has exited, under its trusted-folders lock and every other config.json lock
 # present, so no copilot writes config.json meanwhile. The entry is inserted into the text rather
 # than the file re-serialized, which keeps the comments and every other byte. Writes nothing to the host.
+# What to name to the user among the trust items: the folders, not the config file that is edited.
+function Get-TrustTargets([string[]]$Items) { $Items | Select-Object -Skip 1 }
+
 function Grant-ExtraArgTrust([string[]]$Items) {
     $configPath, $dirs = $Items
     # Listed from the directory so each lock appears once, under one spelling of its path.
@@ -182,6 +185,9 @@ function Get-OptionTable([string]$Exe) {
 # A copilot that started interactively had no subcommand, and clap rejects option values that
 # start with '-', so every word after an option missing from the table belongs to it.
 $UnknownOptionKind = 'variadic'
+
+# Whether Test-ResumeArgs can reject extra args the agent would refuse.
+$ExtraArgsChecked = $true
 function Resolve-Option([hashtable]$Table, [string]$Spelling, [string]$Exe) { $Table[$Spelling] }
 
 # copilot's positionals are subcommands; an interactive session's initial prompt is -i.
