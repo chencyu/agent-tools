@@ -4,12 +4,14 @@ Read this only when `chrome-devtools` is not installed or its version needs atte
 
 The CLI ships with the `chrome-devtools-mcp` npm package and requires Node.js/npm. Install it globally, then verify the executable:
 
-```powershell
+```shell
 npm install --global chrome-devtools-mcp@latest
 chrome-devtools --version
 ```
 
-If `npm` is not installed, prefer installing Node.js with `scoop install nodejs`.
+If `npm` is not installed, prefer installing Node.js with:
+- `scoop install nodejs` on Windows.
+- Follow [setup](setup.md#nodejs-and-the-cli) on Linux.
 
 If `scoop` is not installed, prefer installing it first with the following commands:
 

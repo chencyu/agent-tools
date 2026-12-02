@@ -8,5 +8,6 @@ __pycache__/
 # spec-query: extraction output, regenerated from source/ by specquery.ps1
 .agents/skills/spec-query/references/cache/
 
-# chrome-use: per-machine launcher defaults, copied from start-browser.example.psd1
+# chrome-use: per-machine launcher defaults, copied from start-browser.example.psd1 / start-browser.example.env
 .agents/skills/chrome-use/scripts/start-browser.psd1
+.agents/skills/chrome-use/scripts/start-browser.env

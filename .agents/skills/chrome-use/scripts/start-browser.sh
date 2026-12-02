@@ -167,12 +167,14 @@ if [[ -n $(ss -Hltn "sport = :$port") ]]; then
 fi
 
 args=("--remote-debugging-port=$port" "--user-data-dir=$profile_dir")
+mode=""
 if [[ $headless == on ]] || { [[ $headless == auto ]] && is_headless_session; }; then
     args+=(--headless=new)
+    mode=" (headless: no visible window or sign-in UI)"
 fi
 
 setsid nohup "$executable" "${args[@]}" >/dev/null 2>&1 &
 wait_for_devtools $!
 
-echo "$browser_label is serving DevTools on port $port for $profile_dir"
+echo "$browser_label is serving DevTools on port $port for $profile_dir$mode"
 echo "Next: chrome-devtools start --browserUrl http://127.0.0.1:$port"
