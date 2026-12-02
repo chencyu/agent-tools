@@ -2,10 +2,10 @@
 
 Read this only when a browser dialog must be handled or a file input must receive a file.
 
-```powershell
+```shell
 chrome-devtools handle_dialog 1 accept
 chrome-devtools handle_dialog 1 dismiss --promptText "text"
-chrome-devtools upload_file 1 "1_5" "C:\path\to\file.txt"
+chrome-devtools upload_file 1 "1_5" "/path/to/file.txt"
 ```
 
 Use `accept` or `dismiss` according to the user's intent; a prompt can receive `--promptText`. Find the file input UID from a fresh snapshot before uploading.

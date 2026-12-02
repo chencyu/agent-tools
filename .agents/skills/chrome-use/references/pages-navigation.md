@@ -2,7 +2,7 @@
 
 Read this for page IDs, tabs, or navigation; read [snapshots](references/snapshots.md) before selecting page elements.
 
-```powershell
+```shell
 chrome-devtools list_pages
 chrome-devtools new_page "https://example.com"
 chrome-devtools select_page 1
