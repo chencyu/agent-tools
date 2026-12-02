@@ -11,7 +11,7 @@ chrome-devtools --version
 
 If `npm` is not installed, prefer installing Node.js with:
 - `scoop install nodejs` on Windows.
-- Follow [setup](setup.md#nodejs-and-the-cli) on Linux.
+- Follow [setup](references/setup.md#linux-launcher) on Linux.
 
 If `scoop` is not installed, prefer installing it first with the following commands:
 
