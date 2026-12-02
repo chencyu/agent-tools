@@ -2,7 +2,7 @@
 
 Read this when you need to understand page structure or obtain targets for browser actions.
 
-```powershell
+```shell
 chrome-devtools take_snapshot 1
 chrome-devtools take_snapshot 1 --verbose true
 ```

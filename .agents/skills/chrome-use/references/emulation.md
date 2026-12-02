@@ -2,7 +2,7 @@
 
 Read this when changing viewport size, device-like conditions, or browser emulation.
 
-```powershell
+```shell
 chrome-devtools emulate 1 --colorScheme "dark" --viewport "1920x1080"
 chrome-devtools emulate 1 --networkConditions "Offline"
 chrome-devtools resize_page 1 1920 1080

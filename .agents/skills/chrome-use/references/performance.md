@@ -2,8 +2,8 @@
 
 Read this when recording or analyzing page performance.
 
-```powershell
-chrome-devtools performance_start_trace 1 --reload true --autoStop true --filePath "C:\temp\trace.json.gz"
+```shell
+chrome-devtools performance_start_trace 1 --reload true --autoStop true --filePath "<path-to-tmp>/trace.json.gz"
 chrome-devtools performance_stop_trace 1
 chrome-devtools performance_analyze_insight 1 "1" "LCPBreakdown"
 ```

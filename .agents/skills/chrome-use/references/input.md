@@ -2,7 +2,7 @@
 
 Read this for clicking, dragging, hovering, keyboard input, or filling controls. Obtain fresh element UIDs from a [page snapshot](references/snapshots.md) first.
 
-```powershell
+```shell
 chrome-devtools click 1 "1_3"
 chrome-devtools drag 1 "1_3" "1_8"
 chrome-devtools hover 1 "1_3"

@@ -2,7 +2,7 @@
 
 Read this when diagnosing requests made by a page.
 
-```powershell
+```shell
 chrome-devtools list_network_requests 1
 chrome-devtools list_network_requests 1 --pageSize 50 --pageIdx 0
 chrome-devtools get_network_request 1 --reqid 1

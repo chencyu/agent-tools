@@ -2,7 +2,7 @@
 
 Read this for page-side JavaScript evaluation, CSS inspection, browser console messages, or Lighthouse.
 
-```powershell
+```shell
 chrome-devtools evaluate_script "() => document.title" --pageId 1
 chrome-devtools list_console_messages 1
 chrome-devtools get_console_message 1 1
