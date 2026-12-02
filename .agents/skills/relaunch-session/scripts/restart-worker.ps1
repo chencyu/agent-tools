@@ -3,7 +3,7 @@
 # A failed trust grant adds a line whose result is TrustFailed and whose last field is the error.
 # -ResumeArgs (the relaunch's arguments) and -Trust (what Get-ExtraArgTrust returned) are
 # restart.ps1's base64 UTF-8 JSON string arrays.
-param([string]$Sdk, [uint32]$AgentPid, [string]$SessionId, [uint32]$ToolCallPid, [switch]$ExitOnly, [string]$ResumeArgs, [string]$Trust, [string]$PromptFile, [double]$DelaySeconds)
+param([string]$Sdk, [uint32]$AgentPid, [string]$SessionId, [uint32]$ToolCallPid, [switch]$ExitOnly, [string]$ResumeArgs, [string]$Trust, [string]$PromptFile, [double]$DelaySeconds, [string]$Pane)
 
 Add-Type -Path "$PSScriptRoot\SessionConsole.cs"
 . "$PSScriptRoot\$Sdk.ps1"
@@ -37,6 +37,26 @@ function Get-RelaunchLine {
     return "& { $announce; Start-Sleep -Seconds $delay; $command @args }$promptArg"
 }
 
+# The tmux pane route: interrupts and typing go through `tmux send-keys`, which reach the shell's
+# console input without attaching to the agent's console. Same outcomes as SessionConsole.Restart.
+function Restart-ThroughTmux([string]$Line, [Action]$AfterExit) {
+    $agent = Get-Process -Id $AgentPid -ErrorAction Ignore
+    $exited = -not $agent
+    # One press more than the console route's: when the agent is mid-turn, the first press only cancels the turn.
+    for ($press = 0; -not $exited -and $press -le $CtrlCPresses; $press++) {
+        tmux send-keys -t $Pane C-c
+        $exited = $agent.WaitForExit($CtrlCIntervalMs)
+    }
+    if (-not $exited -and -not $agent.WaitForExit(15000)) { return [RestartResult]::StillRunning }
+    if ($AfterExit) { $AfterExit.Invoke() }
+    if (-not $Line) { return [RestartResult]::Exited }
+    tmux send-keys -t $Pane -l $Line
+    if ($LASTEXITCODE) { return [RestartResult]::InputFailed }
+    tmux send-keys -t $Pane Enter
+    if ($LASTEXITCODE) { return [RestartResult]::InputFailed }
+    [RestartResult]::Relaunched
+}
+
 $line = if ($ExitOnly) { $null } else { Get-RelaunchLine }
 
 # Ctrl+C during the requesting tool call would record it as interrupted, so the exit waits for
@@ -54,7 +74,8 @@ $afterExit = if ($trustItems) {
     }
 }
 
-$result = [SessionConsole]::Restart($AgentPid, $line, $CtrlCPresses, $CtrlCIntervalMs, $afterExit)
+$result = if ($Pane) { Restart-ThroughTmux $line $afterExit }
+else { [SessionConsole]::Restart($AgentPid, $line, $CtrlCPresses, $CtrlCIntervalMs, $afterExit) }
 # Only a typed relaunch line consumes the prompt file; on every other outcome nothing will read it.
 if ($PromptFile -and $result -ne [RestartResult]::Relaunched) { Remove-Item -LiteralPath $PromptFile -ErrorAction Ignore }
 Add-Content -LiteralPath $log -Value "$(Get-Date -Format o) $Sdk $SessionId $result $line"
