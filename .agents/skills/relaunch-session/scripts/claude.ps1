@@ -18,6 +18,9 @@ $ExtraArgRejects = '--help', '--version', '--print', '--init-only'
 # A word after an option claude does not define is its positional prompt.
 $UnknownOptionKind = 'none'
 
+# Whether Test-ResumeArgs can reject extra args the agent would refuse.
+$ExtraArgsChecked = $false
+
 # commander prints --version before validating any other option, so no dry run can check the
 # relaunch args ahead of the exit; claude itself reports any error once relaunched.
 function Test-ResumeArgs([string]$Exe, [string[]]$ResumeArgs) {}
@@ -61,6 +64,8 @@ function Get-RelaunchTrust([hashtable[]]$KeptGroups, [hashtable[]]$ExtraGroups) 
 # Runs after the exit, where no native command can start; every git lookup is done before it, by
 # Get-RelaunchTrust. Edited as JSON nodes, which leave every other value as written (ConvertFrom-Json would turn
 # date-like strings into dates), and replaced through a temporary file so no reader sees it half written.
+function Get-TrustTargets([string[]]$Items) { $Items }
+
 function Grant-ExtraArgTrust([string[]]$Keys) {
     $config = [System.Text.Json.Nodes.JsonNode]::Parse((Get-Content -Raw -LiteralPath $ClaudeConfig))
     if ($null -eq $config['projects']) { $config['projects'] = [System.Text.Json.Nodes.JsonObject]::new() }
@@ -96,6 +101,7 @@ function Get-OptionTable([string]$Exe) {
 # executable costs seconds, so it happens only on a miss; the answer, $null included, is cached.
 function Resolve-Option([hashtable]$Table, [string]$Spelling, [string]$Exe) {
     if ($Table.ContainsKey($Spelling)) { return $Table[$Spelling] }
+    if ($null -eq $script:ExeText) { Write-Host 'Looking up hidden options in the claude binary; this takes about ten seconds.' }
     $script:ExeText ??= [Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes((Get-Command $Exe).Source))
     $definition = '"(?<flags>(?:--?[\w-]+, )*' + [regex]::Escape($Spelling) + '(?:, --?[\w-]+)*)(?: (?<open>[<\[])[^>\]"]*?(?<many>\.\.\.)?[>\]])?"'
     # A bare "--x" literal is any string, not evidence of a definition; a flag found only that way

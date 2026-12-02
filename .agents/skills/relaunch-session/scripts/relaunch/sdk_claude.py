@@ -1,0 +1,163 @@
+"""Claude Code specifics."""
+
+import json
+import os
+import re
+import shutil
+import subprocess
+from collections.abc import Sequence
+from pathlib import Path
+
+from .sdk import ArgGroup, Kind, Option, RestartError, Sdk, git_output, values_of
+
+OPTION_LINE = re.compile(r'^  (?:(-\w), )?(--[\w-]+)(?:, (--[\w-]+))?(?: ([<\[])[^>\]]*?(\.\.\.)?[>\]])?')
+
+
+class ClaudeSdk(Sdk):
+    name = 'claude'
+    label = 'Claude Code'
+    # The first interrupt cancels the turn and the second exits; a press is sent only while claude is running.
+    interrupt_presses = 3
+    interrupt_interval = 0.5
+    # Options that choose or seed the conversation; a restart replaces them with --resume <this session>.
+    # --remote and --prefill are hidden from --help.
+    session_selectors = frozenset({
+        '--resume', '--continue', '--session-id', '--fork-session', '--from-pr', '--teleport', '--cloud',
+        '--remote', '--prefill'})
+    # Options that end the launch without an interactive session.
+    extra_arg_rejects = frozenset({'--help', '--version', '--print', '--init-only'})
+    # A word after an option claude does not define is its positional prompt.
+    unknown_option_kind: Kind = 'none'
+    # `claude --version` prints without validating, so there is no dry run.
+    extra_args_checked = False
+    def __init__(self) -> None:
+        self._program_text: str | None = None
+        self._resolved: dict[str, Option | None] = {}
+
+    def agent_pid(self) -> int | None:
+        pid = os.environ.get('CLAUDE_PID')
+        return int(pid) if pid and pid.isdigit() else None
+
+    def session_id(self) -> str | None:
+        return os.environ.get('CLAUDE_CODE_SESSION_ID')
+
+    def command(self) -> str:
+        return 'claude'
+
+    def executable(self, argv0: str) -> str:
+        # The running binary: an installed claude replaces its versioned file, so `claude` on PATH may be newer.
+        return os.environ.get('CLAUDE_CODE_EXECPATH') or shutil.which(argv0) or argv0
+
+    def option_table(self, exe: str) -> dict[str, Option]:
+        table: dict[str, Option] = {}
+        for line in subprocess.run([exe, '--help'], capture_output=True, text=True).stdout.splitlines():
+            match = OPTION_LINE.match(line)
+            if not match:
+                continue
+            if match[5]:
+                kind: Kind = 'variadic'
+            elif match[4] == '<':
+                kind = 'required'
+            elif match[4]:
+                kind = 'optional'
+            else:
+                kind = 'none'
+            option = Option(match[2], kind)
+            for spelling in (match[1], match[2], match[3]):
+                if spelling:
+                    table[spelling] = option
+        return table
+
+    def resolve_option(self, table: dict[str, Option], spelling: str, exe: str) -> Option | None:
+        """A spelling `--help` lacks is looked up in the claude executable, which holds every option's
+        commander definition literal, hidden ones included ("--agent-id <id>"). The same spelling can
+        be defined by several subcommands, so it takes a value if any definition gives one. Reading the
+        executable costs seconds, so it happens only on a miss; the answer, None included, is cached."""
+        if spelling in table:
+            return table[spelling]
+        if spelling in self._resolved:
+            return self._resolved[spelling]
+        if self._program_text is None:
+            print('Looking up hidden options in the claude binary; this takes about ten seconds.', flush=True)
+            self._program_text = Path(exe).read_bytes().decode('latin-1')
+        definition = re.compile(
+            r'"(?P<flags>(?:--?[\w-]+, )*' + re.escape(spelling) + r'(?:, --?[\w-]+)*)'
+            r'(?: (?P<open>[<\[])[^>\]"]*?(?P<many>\.\.\.)?[>\]])?"')
+        # A bare "--x" literal is any string, not evidence of a definition; a flag found only that way
+        # stays unknown, which binds no value just as a flag does.
+        found = [m for m in definition.finditer(self._program_text) if m['open'] or ', ' in m['flags']]
+        option: Option | None = None
+        if found:
+            with_value = next((m for m in found if m['open']), None)
+            if not with_value:
+                kind: Kind = 'none'
+            elif with_value['many']:
+                kind = 'variadic'
+            elif with_value['open'] == '<':
+                kind = 'required'
+            else:
+                kind = 'optional'
+            long_name = next((flag for flag in found[0]['flags'].split(', ') if flag.startswith('--')), spelling)
+            option = Option(long_name, kind)
+        self._resolved[spelling] = option
+        return option
+
+    def test_resume_args(self, exe: str, resume_args: Sequence[str]) -> None:
+        # commander prints --version before validating any other option, so no dry run can check the
+        # relaunch args ahead of the exit; claude itself reports any error once relaunched.
+        return
+
+    def prompt_words(self, expression: str) -> str:
+        # The initial prompt is claude's positional argument.
+        return f' {expression}'
+
+    # claude asks before --add-dir opens a directory no accepted workspace trust covers. Trust lives
+    # in ~/.claude.json as projects[<key>].hasTrustDialogAccepted, keyed on the git repository root
+    # (a worktree's main checkout), or outside a repository on the directory itself, which then
+    # covers its subdirectories; a repository nested in a trusted directory is not covered.
+    def _config_path(self) -> Path:
+        return Path(os.environ.get('CLAUDE_CONFIG_DIR') or Path.home()) / '.claude.json'
+
+    def relaunch_trust(self, kept: Sequence[ArgGroup], extra: Sequence[ArgGroup]) -> list[str]:
+        # An answer at the dialog holds only for that run, so kept directories need trust as much as
+        # extra ones. A relative path resolves against the launching shell's directory, which this
+        # tool shell cannot see: an extra one is refused, a kept one is left to ask.
+        for directory in values_of(extra, '--add-dir'):
+            if not os.path.isabs(directory):
+                raise RestartError(f"extra args: give --add-dir an absolute path, not '{directory}'.")
+            if not os.path.isdir(directory):
+                raise RestartError(f"extra args: --add-dir '{directory}' is not a directory.")
+        try:
+            projects = json.loads(self._config_path().read_text()).get('projects', {})
+        except (OSError, ValueError):
+            projects = {}
+        trusted = [key for key, project in projects.items() if project.get('hasTrustDialogAccepted')]
+        keys: list[str] = []
+        for directory in [*values_of(kept, '--add-dir'), *values_of(extra, '--add-dir')]:
+            if not os.path.isabs(directory) or not os.path.isdir(directory):
+                continue
+            key, in_repo = trust_key(directory)
+            covered = any(entry == key or (not in_repo and key.startswith(entry + '/')) for entry in trusted)
+            if not covered and key not in keys:
+                keys.append(key)
+        return keys
+
+    def grant_trust(self, items: Sequence[str]) -> None:
+        """Runs after the exit, so the exiting claude cannot overwrite the entry with the state it
+        holds in memory; replaced through a temporary file so no reader sees it half written."""
+        path = self._config_path()
+        config = json.loads(path.read_text())
+        projects = config.setdefault('projects', {})
+        for key in items:
+            projects.setdefault(key, {})['hasTrustDialogAccepted'] = True
+        temp = path.with_name(f'{path.name}.relaunch-{os.getpid()}')
+        temp.write_text(json.dumps(config, indent=2, ensure_ascii=False), encoding='utf-8')
+        shutil.copymode(path, temp)
+        os.replace(temp, path)
+
+
+def trust_key(directory: str) -> tuple[str, bool]:
+    common_dir = git_output(directory, 'rev-parse', '--path-format=absolute', '--git-common-dir')
+    if common_dir:
+        return os.path.dirname(common_dir), True
+    return os.path.abspath(directory).rstrip('/') or '/', False
