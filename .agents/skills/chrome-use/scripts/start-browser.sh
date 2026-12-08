@@ -12,20 +12,20 @@ die() {
 
 usage() {
     cat <<'EOF'
-Usage: start-browser.sh [--browser chrome|edge] [--port N] [--profile-dir DIR] [--executable PATH]
-                        [--headless auto|on|off]
+Usage: start-browser.sh [--browser chrome|edge] [--mode auto|window|headless] [--port N]
+                        [--profile-dir DIR] [--executable PATH]
 
-Each option can also be set in start-browser.env (BROWSER, PORT, PROFILE_DIR, EXECUTABLE, HEADLESS);
+Each option can also be set in start-browser.env (BROWSER, MODE, PORT, PROFILE_DIR, EXECUTABLE);
 options given on the command line win.
 EOF
 }
 
-browser="" port="" profile_dir="" executable="" headless=""
+browser="" mode="" port="" profile_dir="" executable=""
 
 while (($#)); do
     case $1 in
     -h | --help) usage; exit 0 ;;
-    --browser | --port | --profile-dir | --executable | --headless)
+    --browser | --mode | --port | --profile-dir | --executable)
         (($# >= 2)) || die "$1 needs a value."
         name=${1#--}
         printf -v "${name//-/_}" %s "$2"
@@ -48,10 +48,10 @@ load_defaults() {
         value=${value%[\"\']}
         case $key in
         BROWSER) name=browser ;;
+        MODE) name=mode ;;
         PORT) name=port ;;
         PROFILE_DIR) name=profile_dir ;;
         EXECUTABLE) name=executable ;;
-        HEADLESS) name=headless ;;
         *) die "$defaults_path sets '$key', which is not a launcher setting." ;;
         esac
         # Command-line options already bound the variable, so only fill the gaps
@@ -101,18 +101,15 @@ select_browser() {
     esac
 }
 
-is_headless_session() {
-    [[ -z ${DISPLAY:-}${WAYLAND_DISPLAY:-} ]]
-}
-
 load_defaults
+mode=${mode:-auto}
 port=${port:-9222}
-headless=${headless:-auto}
 
 [[ $port =~ ^[0-9]+$ ]] && ((port >= 1 && port <= 65535)) || die "--port must be an integer from 1 to 65535."
-case $headless in
-auto | on | off) ;;
-*) die "--headless must be auto, on, or off." ;;
+mode=${mode,,}
+case $mode in
+auto | window | headless) ;;
+*) die "--mode must be auto, window, or headless." ;;
 esac
 
 if [[ -z $browser ]]; then
@@ -137,44 +134,122 @@ fi
 profile_dir=$(realpath -m -- "${profile_dir:-$HOME/.cache/chrome-devtools-mcp/$profile_name}")
 mkdir -p -- "$profile_dir"
 
-devtools_ready() {
-    curl --noproxy '*' -fs --max-time 2 -o /dev/null "http://127.0.0.1:$port/json/version"
+has_screen() {
+    [[ -n ${DISPLAY:-}${WAYLAND_DISPLAY:-} ]]
 }
 
-# $1: optional pid of the browser just launched, so a crash fails fast instead of waiting out the timeout
+# "W,H" of the largest landscape screen (a landscape screen beats a larger portrait one); 1920,1080 without a screen
+headless_window_size() {
+    local size=""
+    if has_screen && command -v xrandr >/dev/null; then
+        size=$(xrandr --query 2>/dev/null | awk '
+            / connected/ {
+                for (i = 1; i <= NF; i++) {
+                    if ($i !~ /^[0-9]+x[0-9]+\+[0-9]+\+[0-9]+$/) continue
+                    split($i, d, /[x+]/)
+                    landscape = (d[1] >= d[2]); area = d[1] * d[2]
+                    if (landscape > best_landscape || (landscape == best_landscape && area > best_area)) {
+                        best_landscape = landscape; best_area = area; w = d[1]; h = d[2]
+                    }
+                }
+            }
+            END { if (best_area) printf "%d,%d", (w > h ? w : h), (w > h ? h : w) }') || true
+    fi
+    echo "${size:-1920,1080}"
+}
+
+devtools_ready() {
+    curl --noproxy '*' -fs --max-time 2 -o /dev/null "http://127.0.0.1:$1/json/version"
+}
+
+# $1: port. $2: optional pid of the browser just launched, so a crash fails fast instead of waiting out the timeout
 wait_for_devtools() {
     local deadline=$((SECONDS + 30))
-    until devtools_ready; do
-        ((SECONDS < deadline)) || die "The browser did not serve DevTools on port $port within 30 seconds."
-        [[ -z ${1:-} ]] || kill -0 "$1" 2>/dev/null || die "The browser exited before serving DevTools on port $port."
+    until devtools_ready "$1"; do
+        ((SECONDS < deadline)) || die "The browser did not serve DevTools on port $1 within 30 seconds."
+        [[ -z ${2:-} ]] || kill -0 "$2" 2>/dev/null || die "The browser exited before serving DevTools on port $1."
         sleep 0.5
     done
 }
 
-listener_serves_profile() {
-    local pid
-    pid=$(ss -Hltnp "sport = :$port" | grep -o 'pid=[0-9]*' | head -n1 | cut -d= -f2 || true)
-    [[ -n $pid ]] || return 1
-    # Arguments are NUL-separated, so the trailing space after the directory also pins its end
-    [[ $(tr '\0' ' ' <"/proc/$pid/cmdline" 2>/dev/null) == *"--user-data-dir=$profile_dir "* ]]
+# The profile's browser process, whatever port it serves: a second browser started on a profile in use only hands off to the first.
+# Sets running_pid, running_mode and running_port (empty without a fixed port); returns 1 when the profile is not running.
+find_running_profile() {
+    local cmdline cmd
+    running_pid="" running_mode="" running_port=""
+    for cmdline in /proc/[0-9]*/cmdline; do
+        # Chrome rewrites its own argv into one space-separated string, so arguments are matched as space-delimited
+        # words; the delimiting spaces also stop a profile directory that merely shares a prefix from matching.
+        cmd=" $({ tr '\0' ' ' <"$cmdline"; } 2>/dev/null)" || true
+        [[ $cmd == *" --user-data-dir=$profile_dir "* || $cmd == *" --user-data-dir=$profile_dir/ "* ]] || continue
+        [[ $cmd != *" --type="* ]] || continue
+        running_pid=${cmdline#/proc/}
+        running_pid=${running_pid%/cmdline}
+        [[ $cmd =~ [[:space:]]--headless([[:space:]=]) ]] && running_mode=headless || running_mode=window
+        [[ $cmd =~ [[:space:]]--remote-debugging-port=([1-9][0-9]*)[[:space:]] ]] && running_port=${BASH_REMATCH[1]}
+        return 0
+    done
+    running_pid="" running_mode="" running_port=""
+    return 1
 }
 
-if [[ -n $(ss -Hltn "sport = :$port") ]]; then
-    listener_serves_profile || die "Port $port is held by another process or browser profile. Choose another --port and use the same port for the CLI connection."
-    wait_for_devtools
-    echo "$browser_label is already serving DevTools on port $port for $profile_dir"
+resolve_mode() {
+    if [[ $mode != auto ]]; then
+        echo "$mode"
+    elif [[ -n $running_pid ]]; then
+        echo "$running_mode"
+    elif has_screen; then
+        echo window
+    else
+        echo headless
+    fi
+}
+
+# Dies when the port is held by anything other than the running profile's own browser, which is about to be closed
+assert_port_available() {
+    [[ -n $(ss -Hltn "sport = :$port") ]] || return 0
+    local holder
+    holder=$(ss -Hltnp "sport = :$port" | grep -o 'pid=[0-9]*' | head -n1 | cut -d= -f2 || true)
+    [[ -n $running_pid && $holder == "$running_pid" ]] && return 0
+    die "Port $port is held by another process or browser profile. Choose another --port and use the same port for the CLI connection."
+}
+
+stop_running_profile() {
+    local pid=$running_pid deadline=$((SECONDS + 30))
+    kill -TERM "$pid"
+    while find_running_profile; do
+        ((SECONDS < deadline)) || die "$browser_label (PID $pid) did not exit within 30 seconds of a graceful close request."
+        sleep 0.5
+    done
+}
+
+# $1: window or headless
+start_profile() {
+    local -a args=("--remote-debugging-port=$port" "--user-data-dir=$profile_dir")
+    [[ $1 != headless ]] || args+=(--headless=new "--window-size=$(headless_window_size)")
+    setsid nohup "$executable" "${args[@]}" >/dev/null 2>&1 &
+    launched_pid=$!
+}
+
+# $1: port. $2: window or headless
+report() {
+    echo "$browser_label is serving DevTools on port $1 for $profile_dir ($2)"
+    echo "Next: chrome-devtools start --browserUrl http://127.0.0.1:$1"
+}
+
+find_running_profile || true
+[[ -z $running_pid || -n $running_port ]] ||
+    die "$browser_label is already running on $profile_dir without a fixed DevTools port, so it can be neither reused nor closed gracefully. Close it and run this launcher again."
+
+resolved_mode=$(resolve_mode)
+if [[ $running_mode == "$resolved_mode" ]]; then
+    wait_for_devtools "$running_port"
+    report "$running_port" "$resolved_mode"
     exit 0
 fi
 
-args=("--remote-debugging-port=$port" "--user-data-dir=$profile_dir")
-mode=""
-if [[ $headless == on ]] || { [[ $headless == auto ]] && is_headless_session; }; then
-    args+=(--headless=new)
-    mode=" (headless: no visible window or sign-in UI)"
-fi
-
-setsid nohup "$executable" "${args[@]}" >/dev/null 2>&1 &
-wait_for_devtools $!
-
-echo "$browser_label is serving DevTools on port $port for $profile_dir$mode"
-echo "Next: chrome-devtools start --browserUrl http://127.0.0.1:$port"
+assert_port_available
+[[ -z $running_pid ]] || stop_running_profile
+start_profile "$resolved_mode"
+wait_for_devtools "$port" "$launched_pid"
+report "$port" "$resolved_mode"

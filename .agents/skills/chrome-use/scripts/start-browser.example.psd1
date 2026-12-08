@@ -3,4 +3,5 @@
 # Without a Browser key, the launcher uses the system default browser.
 @{
     Browser = 'Edge' # or 'Chrome'
+    # Mode = 'Headless' # 'Auto' (default), 'Window', or 'Headless'
 }

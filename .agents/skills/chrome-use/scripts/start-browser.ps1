@@ -4,6 +4,9 @@ param(
     [ValidateSet('Chrome', 'Edge')]
     [string]$Browser,
 
+    [ValidateSet('Auto', 'Window', 'Headless')]
+    [string]$Mode = 'Auto',
+
     [ValidateRange(1, 65535)]
     [int]$Port = 9222,
 
@@ -88,38 +91,119 @@ if (-not $resolvedExecutable) {
 }
 $resolvedExecutable = (Resolve-Path -LiteralPath $resolvedExecutable).Path
 
-function Test-DevToolsEndpoint {
+function Test-DevToolsEndpoint([int]$DevToolsPort) {
     try {
-        return (Invoke-WebRequest "http://127.0.0.1:$Port/json/version" -NoProxy -TimeoutSec 2 -SkipHttpErrorCheck).StatusCode -in 200..299
+        return (Invoke-WebRequest "http://127.0.0.1:$DevToolsPort/json/version" -NoProxy -TimeoutSec 2 -SkipHttpErrorCheck).StatusCode -in 200..299
     }
     catch [System.Net.Http.HttpRequestException] { return $false }
     catch [System.Threading.Tasks.TaskCanceledException] { return $false }
 }
 
-function Wait-ForDevToolsEndpoint {
+function Wait-ForDevToolsEndpoint([int]$DevToolsPort) {
     $deadline = (Get-Date).AddSeconds(30)
-    while (-not (Test-DevToolsEndpoint)) {
+    while (-not (Test-DevToolsEndpoint $DevToolsPort)) {
         if ((Get-Date) -ge $deadline) {
-            throw "The browser did not serve DevTools on port $Port within 30 seconds."
+            throw "The browser did not serve DevTools on port $DevToolsPort within 30 seconds."
         }
         Start-Sleep -Milliseconds 500
     }
 }
-$listener = Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue | Select-Object -First 1
-if ($listener) {
-    $process = Get-CimInstance Win32_Process -Filter "ProcessId=$($listener.OwningProcess)" -ErrorAction SilentlyContinue
-    if (-not $process -or -not $process.CommandLine -or $process.CommandLine.IndexOf($ProfileDir, [System.StringComparison]::OrdinalIgnoreCase) -lt 0) {
-        throw "Port $Port is held by another process or browser profile. Choose another -Port and use the same port for the CLI connection."
-    }
 
-    Wait-ForDevToolsEndpoint
-    "$Browser is already serving DevTools on port $Port for $ProfileDir"
+# The profile's browser process, whatever port it serves: a second browser started on a profile in use only hands off to the first.
+function Get-RunningProfile {
+    $profileArgument = '--user-data-dir=("?)' + [regex]::Escape($ProfileDir.TrimEnd('\')) + '\\?\1(\s|$)'
+    Get-CimInstance Win32_Process -Filter "Name='$($configuration.ExecutableName)'" |
+    Where-Object { $_.CommandLine -match $profileArgument -and $_.CommandLine -notmatch '\s--type=' } |
+    Select-Object -First 1 |
+    ForEach-Object {
+        [pscustomobject]@{
+            ProcessId = $_.ProcessId
+            Mode      = if ($_.CommandLine -match '\s--headless(\s|=|$)') { 'Headless' } else { 'Window' }
+            Port      = if ($_.CommandLine -match '--remote-debugging-port=(\d+)' -and [int]$Matches[1] -gt 0) { [int]$Matches[1] }
+        }
+    }
+}
+
+$script:screens = $null
+function Get-Screens {
+    if ($null -eq $script:screens) {
+        Add-Type -Namespace Win32 -Name Dpi -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(System.IntPtr context);'
+        # Per-monitor-v2 awareness makes Screen report physical pixels instead of DPI-scaled ones
+        $null = [Win32.Dpi]::SetProcessDpiAwarenessContext([IntPtr]::new(-4))
+        Add-Type -AssemblyName System.Windows.Forms
+        $script:screens = @([System.Windows.Forms.Screen]::AllScreens | ForEach-Object { $_.Bounds })
+    }
+    return $script:screens
+}
+
+function Get-HeadlessWindowSize {
+    $screens = @(Get-Screens)
+    if (-not $screens) { return '1920,1080' }
+    $largest = $screens | Sort-Object { $_.Width -ge $_.Height }, { $_.Width * $_.Height } -Descending | Select-Object -First 1
+    return '{0},{1}' -f [Math]::Max($largest.Width, $largest.Height), [Math]::Min($largest.Width, $largest.Height)
+}
+
+function Resolve-Mode($running) {
+    if ($Mode -ne 'Auto') { return $Mode }
+    if ($running) { return $running.Mode }
+    if ([Environment]::UserInteractive -and @(Get-Screens).Count -gt 0) { return 'Window' }
+    return 'Headless'
+}
+
+function Assert-PortAvailable($running) {
+    $listener = Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $listener) { return }
+    if ($running -and $listener.OwningProcess -eq $running.ProcessId) { return }
+    throw "Port $Port is held by another process or browser profile. Choose another -Port and use the same port for the CLI connection."
+}
+
+function Stop-RunningProfile($running) {
+    $version = Invoke-RestMethod "http://127.0.0.1:$($running.Port)/json/version" -NoProxy
+    $none = [Threading.CancellationToken]::None
+    $socket = [System.Net.WebSockets.ClientWebSocket]::new()
+    $socket.ConnectAsync([uri]$version.webSocketDebuggerUrl, $none).GetAwaiter().GetResult() | Out-Null
+    $message = [Text.Encoding]::UTF8.GetBytes('{"id":1,"method":"Browser.close"}')
+    $socket.SendAsync([ArraySegment[byte]]::new($message), 'Text', $true, $none).GetAwaiter().GetResult() | Out-Null
+    # Disposing before the reply arrives can drop the request, leaving the browser running.
+    $socket.ReceiveAsync([ArraySegment[byte]]::new([byte[]]::new(4096)), $none).GetAwaiter().GetResult() | Out-Null
+    $socket.Dispose()
+
+    $deadline = (Get-Date).AddSeconds(30)
+    while ($remaining = Get-RunningProfile) {
+        if ((Get-Date) -ge $deadline) {
+            throw "$Browser (PID $($remaining.ProcessId)) did not exit within 30 seconds of a graceful close request."
+        }
+        Start-Sleep -Milliseconds 500
+    }
+}
+
+function Start-Profile([string]$LaunchMode) {
+    $arguments = @("--remote-debugging-port=$Port", "--user-data-dir=`"$ProfileDir`"")
+    if ($LaunchMode -eq 'Headless') {
+        $arguments += '--headless=new', "--window-size=$(Get-HeadlessWindowSize)"
+    }
+    Start-Process -FilePath $resolvedExecutable -ArgumentList $arguments | Out-Null
+}
+
+function Write-Report([int]$DevToolsPort, [string]$ReportedMode) {
+    "$Browser is serving DevTools on port $DevToolsPort for $ProfileDir ($($ReportedMode.ToLower()))"
+    "Next: chrome-devtools start --browserUrl http://127.0.0.1:$DevToolsPort"
+}
+
+$running = Get-RunningProfile
+if ($running -and -not $running.Port) {
+    throw "$Browser is already running on $ProfileDir without a fixed DevTools port, so it can be neither reused nor closed gracefully. Close it and run this launcher again."
+}
+
+$resolvedMode = Resolve-Mode $running
+if ($running -and $running.Mode -eq $resolvedMode) {
+    Wait-ForDevToolsEndpoint $running.Port
+    Write-Report $running.Port $resolvedMode
     exit 0
 }
 
-Start-Process -FilePath $resolvedExecutable -ArgumentList "--remote-debugging-port=$Port", "--user-data-dir=`"$ProfileDir`"" | Out-Null
-
-Wait-ForDevToolsEndpoint
-
-"$Browser is serving DevTools on port $Port for $ProfileDir"
-"Next: chrome-devtools start --browserUrl http://127.0.0.1:$Port"
+Assert-PortAvailable $running
+if ($running) { Stop-RunningProfile $running }
+Start-Profile $resolvedMode
+Wait-ForDevToolsEndpoint $Port
+Write-Report $Port $resolvedMode

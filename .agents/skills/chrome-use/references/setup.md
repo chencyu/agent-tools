@@ -27,6 +27,16 @@ Override the port and profile together when needed:
 
 Use the same port for the CLI connection. `-Executable` can select a non-standard browser installation.
 
+`-Mode` chooses how the browser runs; set `Mode = 'Window'` or `'Headless'` in `start-browser.psd1` to change the default:
+
+| Mode       | Behavior |
+| ---------- | -------- |
+| `Auto`     | Default. Keeps the mode of a browser already running on the profile; otherwise `Window` when a screen is present, else `Headless`. |
+| `Window`   | Normal browser window. |
+| `Headless` | No window. The viewport is the largest landscape screen's resolution, or 1920x1080 without a screen. |
+
+The launcher reports the port the browser is serving, which can differ from `-Port` when the profile's browser is already running on another port. Attach the CLI to the reported port.
+
 ## Attach the CLI
 
 ```shell
@@ -37,7 +47,7 @@ chrome-devtools list_pages
 
 Only run `start` when attaching or repairing is intentional: it can replace the daemon's current browser connection. Confirm the requested browser is attached before acting. If `status` shows no `--browser-url` argument, the daemon may be controlling its own default browser instead of the profile you launched.
 
-The launcher refuses to reuse a port owned by another process or browser profile. If the intended browser is already serving that port and profile, it reports success without opening another window.
+The launcher fails when another process or browser profile owns the port, or when the profile is already running without a fixed DevTools port. A browser already running on the profile in the requested mode is left untouched; in the other mode, the launcher closes it gracefully and starts it again in the requested mode.
 
 ## Linux launcher
 
@@ -47,7 +57,7 @@ Set the preferred browser once per machine: copy [`scripts/start-browser.example
 ./scripts/start-browser.sh
 ```
 
-Pass `--browser chrome` or `--browser edge` only to override the preference for a single run. Port and profile defaults match the Windows launcher (with `/` separators), and `--port`, `--profile-dir`, and `--executable` override them.
+Pass `--browser chrome` or `--browser edge` only to override the preference for a single run. Port and profile defaults match the Windows launcher (with `/` separators), and `--port`, `--profile-dir`, and `--executable` override them. `--mode auto|window|headless` (or `MODE=` in `start-browser.env`) behaves as `-Mode` does on Windows; `auto` treats a set `DISPLAY` or `WAYLAND_DISPLAY` as a screen, and the headless viewport comes from `xrandr` when it is installed, else 1920x1080. Closing a running browser sends it `SIGTERM`.
 
 The launcher installs nothing. If neither Chrome nor Edge is installed, ask the user which one they prefer, then install the vendor's package, which also registers an apt/dnf repository for updates (Chromium is not supported):
 
