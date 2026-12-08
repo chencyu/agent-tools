@@ -7,7 +7,8 @@ A browser already running on the profile is reused when its mode matches;
 otherwise it is closed gracefully and started again in the requested mode.
 
 Defaults for parameters can be set in start-browser.psd1 under the parameter's
-name. Parameters given on the command line override them.
+name (see start-browser.example.psd1). Parameters given on the command line
+override them.
 
 Output:
   stdout  the port the browser serves (it can differ from -Port when the
@@ -104,7 +105,7 @@ public static extern int AssocQueryString(int flags, int str, string assoc, stri
 
     $match = $browserConfigurations.Keys | Where-Object { "$progId" -match $browserConfigurations[$_].ProgIdPattern } | Select-Object -First 1
     if (-not $match) {
-        throw "The system default browser (ProgId '$progId') is neither Chrome nor Edge. Pass -Browser, or set Browser in $defaultsPath."
+        throw "The system default browser (ProgId '$progId') is neither Chrome nor Edge. Pass -Browser, or copy start-browser.example.psd1 to $defaultsPath and set Browser there."
     }
     return $match
 }

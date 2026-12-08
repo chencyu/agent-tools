@@ -33,7 +33,8 @@ Options:
   -h, --help                   Show this help
 
 Defaults for options can be set in start-browser.env as BROWSER, MODE, PORT,
-PROFILE_DIR and EXECUTABLE. Command-line options override them.
+PROFILE_DIR and EXECUTABLE (see start-browser.example.env). Command-line
+options override them.
 
 A browser already running on the profile is reused when its mode matches;
 otherwise it is closed with SIGTERM and started again in the requested mode.
@@ -126,9 +127,9 @@ select_browser() {
         find_installed "$candidate" >/dev/null && installed+=("$candidate")
     done
     case ${#installed[@]} in
-    0) die "Neither Chrome nor Edge is installed. Install one (see references/install-browser.md) or pass --executable." ;;
+    0) die "Neither Chrome nor Edge is installed. Install a browser (see references/install-browser.md) or pass --executable." ;;
     1) echo "${installed[0]}" ;;
-    *) die "Chrome and Edge are both installed and neither is the system default. Set the default (xdg-settings set default-web-browser <name>.desktop), pass --browser, or set BROWSER in $defaults_path." ;;
+    *) die "Chrome and Edge are both installed and neither is the system default. Set the default (xdg-settings set default-web-browser <name>.desktop), pass --browser, or copy start-browser.example.env to $defaults_path and set BROWSER there." ;;
     esac
 }
 
