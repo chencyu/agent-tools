@@ -126,7 +126,7 @@ select_browser() {
         find_installed "$candidate" >/dev/null && installed+=("$candidate")
     done
     case ${#installed[@]} in
-    0) die "Neither Chrome nor Edge is installed. Install one (see references/setup.md) or pass --executable." ;;
+    0) die "Neither Chrome nor Edge is installed. Install one (see references/install-browser.md) or pass --executable." ;;
     1) echo "${installed[0]}" ;;
     *) die "Chrome and Edge are both installed and neither is the system default. Set the default (xdg-settings set default-web-browser <name>.desktop), pass --browser, or set BROWSER in $defaults_path." ;;
     esac
@@ -158,7 +158,7 @@ edge) browser_label=Edge profile_name=msedge-profile ;;
 esac
 
 if [[ -z $executable ]]; then
-    executable=$(find_installed "$browser") || die "$browser_label executable not found. Install it (see references/setup.md) or pass --executable."
+    executable=$(find_installed "$browser") || die "$browser_label executable not found. Install it (see references/install-browser.md) or pass --executable."
 fi
 [[ -x $executable ]] || die "$executable is not an executable file."
 

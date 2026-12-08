@@ -9,7 +9,7 @@ Use the `chrome-devtools` CLI for chromium-based browser actions. It attaches th
 
 ## Before acting
 
-At the start of every browser-use task, read [references/setup.md](references/setup.md) to select and verify the intended browser/profile. Then read the reference for the requested operation:
+Fire `scripts/start-browser.ps1` (Windows) or `scripts/start-browser.sh` (Linux) with no arguments. Then run the `chrome-devtools start` command it prints. No need to pre-check anything; the launcher takes care of it. If the launcher fails, follow its message. After that, read the reference for the requested operation:
 
 | Need                                                        | Read                                                               |
 | ----------------------------------------------------------- | ------------------------------------------------------------------ |
@@ -28,7 +28,6 @@ At the start of every browser-use task, read [references/setup.md](references/se
 
 ## Shared operating rules
 
-- When the user expects a visible, persistent, signed-in browser, check `chrome-devtools status` before any page command. If it is not attached to the requested browser, follow [setup](references/setup.md); otherwise an implicit CLI startup may select a different browser/profile.
 - Get the current page ID with `chrome-devtools list_pages`. Take a fresh snapshot before acting on an element; UIDs belong to the observed page state and can go stale after navigation or page changes.
 - After an action that can change page state, inspect the resulting page before continuing. Use `--includeSnapshot true` when supported, or take another snapshot.
 - Do not memorize the command catalogue. Check `chrome-devtools <command> --help` when an argument or command is uncertain; CLI commands and flags can change between releases.
