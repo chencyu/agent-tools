@@ -1,3 +1,46 @@
+<#
+.SYNOPSIS
+Start Chrome or Edge on a dedicated profile with a DevTools port.
+
+.DESCRIPTION
+A browser already running on the profile is reused when its mode matches;
+otherwise it is closed gracefully and started again in the requested mode.
+
+Defaults for parameters can be set in start-browser.psd1 under the parameter's
+name. Parameters given on the command line override them.
+
+Output:
+  stdout  the port the browser serves (it can differ from -Port when the
+          profile's browser already runs on another port) and the
+          chrome-devtools command that attaches to it
+  stderr  the reason, on failure
+
+Exit status:
+  0  the browser is running with a DevTools port
+  1  failure: another process holds the port, the profile runs without a
+     fixed DevTools port, or the browser cannot be found or started
+
+.PARAMETER Browser
+Browser to start: Chrome or Edge.
+Default: Browser in start-browser.psd1, else the system default browser.
+
+.PARAMETER Mode
+How to run the browser. Default: Auto.
+  Auto      keep the mode of the browser already running on the profile; else
+            Window if a screen is present, else Headless
+  Window    normal window
+  Headless  no window; viewport is the largest landscape screen, else 1920x1080
+
+.PARAMETER Port
+DevTools port. Default: 9222.
+
+.PARAMETER ProfileDir
+Profile directory.
+Default: ~\.cache\chrome-devtools-mcp\chrome-profile (Chrome) or msedge-profile (Edge).
+
+.PARAMETER Executable
+Browser executable. Default: detected.
+#>
 #Requires -Version 7
 [CmdletBinding()]
 param(
@@ -154,7 +197,7 @@ function Assert-PortAvailable($running) {
     $listener = Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue | Select-Object -First 1
     if (-not $listener) { return }
     if ($running -and $listener.OwningProcess -eq $running.ProcessId) { return }
-    throw "Port $Port is held by another process or browser profile. Choose another -Port and use the same port for the CLI connection."
+    throw "Port $Port is held by another process or browser profile. Choose another -Port."
 }
 
 function Stop-RunningProfile($running) {

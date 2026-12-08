@@ -12,11 +12,42 @@ die() {
 
 usage() {
     cat <<'EOF'
-Usage: start-browser.sh [--browser chrome|edge] [--mode auto|window|headless] [--port N]
-                        [--profile-dir DIR] [--executable PATH]
+Usage: start-browser.sh [options]
 
-Each option can also be set in start-browser.env (BROWSER, MODE, PORT, PROFILE_DIR, EXECUTABLE);
-options given on the command line win.
+Start Chrome or Edge on a dedicated profile with a DevTools port.
+
+Options:
+  --browser chrome|edge        Browser to start
+                               (default: BROWSER in start-browser.env, else the system default)
+  --mode auto|window|headless  How to run the browser (default: auto)
+                                 auto      keep the mode of the browser already running on the
+                                           profile; else window if DISPLAY or WAYLAND_DISPLAY is
+                                           set, else headless
+                                 window    normal window
+                                 headless  no window; viewport is the largest landscape screen
+                                           (xrandr), else 1920x1080
+  --port N                     DevTools port (default: 9222)
+  --profile-dir DIR            Profile directory
+                               (default: ~/.cache/chrome-devtools-mcp/{chrome,msedge}-profile)
+  --executable PATH            Browser executable (default: detected)
+  -h, --help                   Show this help
+
+Defaults for options can be set in start-browser.env as BROWSER, MODE, PORT,
+PROFILE_DIR and EXECUTABLE. Command-line options override them.
+
+A browser already running on the profile is reused when its mode matches;
+otherwise it is closed with SIGTERM and started again in the requested mode.
+
+Output:
+  stdout  the port the browser serves (it can differ from --port when the
+          profile's browser already runs on another port) and the
+          chrome-devtools command that attaches to it
+  stderr  the reason, on failure
+
+Exit status:
+  0  the browser is running with a DevTools port
+  1  failure: another process holds the port, the profile runs without a
+     fixed DevTools port, or the browser cannot be found or started
 EOF
 }
 
@@ -211,7 +242,7 @@ assert_port_available() {
     local holder
     holder=$(ss -Hltnp "sport = :$port" | grep -o 'pid=[0-9]*' | head -n1 | cut -d= -f2 || true)
     [[ -n $running_pid && $holder == "$running_pid" ]] && return 0
-    die "Port $port is held by another process or browser profile. Choose another --port and use the same port for the CLI connection."
+    die "Port $port is held by another process or browser profile. Choose another --port."
 }
 
 stop_running_profile() {
