@@ -22,7 +22,7 @@ Windows: `& "scripts\restart.ps1" <sdk> [options]`. Linux: `python3 scripts/rela
 
 ## Steps
 
-1. Take stock of what is still running in this session (subagents, background shells, and the like) and record, for each, how far it got and what must be redone after the restart. The exit kills them without warning, and this record is all that survives. Put it in the prompt when relaunching, or tell the user for an exit without relaunch.
+1. Take stock of what is still running in this session (subagents, background shells, scheduled tasks, and the like) and record, for each, how far it got and what must be redone after the restart. The exit kills them without warning, and this record is all that survives. Put it in the prompt when relaunching, or tell the user for an exit without relaunch.
 2. Stop them gracefully.
 3. Say everything to the user: the exit follows the restart call's return and cuts off whatever comes after.
 4. Run the restart as the last tool call of the turn. It prints notes about what the extra args will do; relay any that matter to the user. If it refuses, report why; exiting anyway would leave nothing to relaunch.
