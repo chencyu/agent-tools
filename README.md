@@ -97,3 +97,28 @@ Re-running the installer is safe:
 - A link that already points into this repository is left unchanged.
 - A dangling link into this repository is removed and recreated.
 - An existing file or directory at a target path is never overwritten; the installer skips it with a warning.
+
+### Switching individual entries
+
+`-List` / `--list` prints the state of every entry for the selected profile, and `-Pick` / `--pick` switches only the entries you name. The two cannot be combined.
+
+| Key                    | Source entry                                  |
+| ---------------------- | --------------------------------------------- |
+| `agents/<name>`        | `.agents/agents/<name>.agent.md`              |
+| `instructions/<name>`  | `.agents/instructions/<name>.instructions.md` |
+| `skills/<name>`        | `.agents/skills/<name>/`                      |
+
+```powershell
+scripts\install-link.ps1 -List
+scripts\install-link.ps1 -Pick @{ 'skills/chrome-use' = 'on'; 'agents/foo' = 'off' }
+```
+
+```sh
+scripts/install-link.sh --list
+scripts/install-link.sh --pick skills/chrome-use=on,agents/foo=off
+```
+
+- `on` means the target path is a symlink to this repository's entry. Anything else is `off`; `--list` adds an `attention` note when a path exists there but is not that link.
+- `-Pick` creates or removes only the listed entries. Unlisted entries stay as they are, and dangling links are not cleaned up.
+- `off` removes only a symlink to this repository's entry. Any other path is skipped with a warning.
+- An unknown key or a value other than `on`/`off` stops the run before anything changes.
