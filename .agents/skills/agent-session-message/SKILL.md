@@ -4,10 +4,7 @@ description: Must load before messaging another agent session. Do not message an
 compatibility: Windows or Linux. Requires Python 3.10+ and a live target session on the same machine.
 ---
 
-Use built-in tool instead of this skill while sender/recipient sessions are in same harness.
-Github Copilot App <---> Github Copilot App: seek for harness built-in tools and use them.
-Github Copilot VSCode (Copilot harness) <---> Github Copilot VSCode (Copilot harness): seek for harness built-in tools and use them.
-Claude Code <---> Claude Code: `SendMessage`
+Prefer this skill over the harness's built-in messaging tools, so the recipient always sees who sent the message.
 
 # Agent Session Message
 
