@@ -31,7 +31,7 @@ class ClaudeSdk(Sdk):
     # `claude --version` prints without validating, so there is no dry run.
     extra_args_checked = False
     def __init__(self) -> None:
-        self._program_text: str | None = None
+        self._program_bytes: bytes | None = None
         self._resolved: dict[str, Option | None] = {}
 
     def agent_pid(self) -> int | None:
@@ -70,22 +70,44 @@ class ClaudeSdk(Sdk):
 
     def resolve_option(self, table: dict[str, Option], spelling: str, exe: str) -> Option | None:
         """A spelling `--help` lacks is looked up in the claude executable, which holds every option's
-        commander definition literal, hidden ones included ("--agent-id <id>"). The same spelling can
-        be defined by several subcommands, so it takes a value if any definition gives one. Reading the
-        executable costs seconds, so it happens only on a miss; the answer, None included, is cached."""
+        commander definition literal, hidden ones included (`--teammate-mode <mode>`, `"--agent-id <id>"`).
+        Modern Bun builds pack strings without quotes, so matches scan narrow windows around each
+        literal occurrence of `spelling` and avoid crossing `--` boundaries between adjacent strings."""
         if spelling in table:
             return table[spelling]
         if spelling in self._resolved:
             return self._resolved[spelling]
-        if self._program_text is None:
-            print('Looking up hidden options in the claude binary; this takes about ten seconds.', flush=True)
-            self._program_text = Path(exe).read_bytes().decode('latin-1')
+        if self._program_bytes is None:
+            self._program_bytes = Path(exe).read_bytes()
+        flag = r'(?:--[a-z0-9]+(?:-[a-z0-9]+)*|-[a-zA-Z0-9]+)'
         definition = re.compile(
-            r'"(?P<flags>(?:--?[\w-]+, )*' + re.escape(spelling) + r'(?:, --?[\w-]+)*)'
-            r'(?: (?P<open>[<\[])[^>\]"]*?(?P<many>\.\.\.)?[>\]])?"')
-        # A bare "--x" literal is any string, not evidence of a definition; a flag found only that way
-        # stays unknown, which binds no value just as a flag does.
-        found = [m for m in definition.finditer(self._program_text) if m['open'] or ', ' in m['flags']]
+            r'(?<!claude )(?<![/-])(?P<flags>(?:' + flag + r', )*' + re.escape(spelling) + r'(?:, ' + flag + r')*)'
+            r'(?: (?P<open>[<\[])[^>\]"\r\n\x00]*?(?P<many>\.\.\.)?[>\]])?')
+        needle = spelling.encode('latin-1')
+        found: list[re.Match[str]] = []
+        offset = 0
+        while offset < len(self._program_bytes):
+            idx = self._program_bytes.find(needle, offset)
+            if idx < 0:
+                break
+            start = max(0, idx - 40)
+            end = min(len(self._program_bytes), idx + len(needle) + 100)
+            window = self._program_bytes[start:end].decode('latin-1')
+            local_idx = idx - start
+            for match in definition.finditer(window):
+                f_start, f_end = match.span('flags')
+                if not (f_start <= local_idx < f_end):
+                    continue
+                if match['flags'].startswith('-') and not match['flags'].startswith('--') and re.search(r'--[a-zA-Z0-9-]+$', window[:f_start]):
+                    continue
+                after = window[match.end():]
+                if not match['open'] and re.match(r'[a-z0-9]|-(?!-)', after):
+                    continue
+                # A bare "--x" literal is any string, not evidence of a definition; a flag found only that way
+                # stays unknown, which binds no value just as a flag does.
+                if match['open'] or ', ' in match['flags']:
+                    found.append(match)
+            offset = idx + len(needle)
         option: Option | None = None
         if found:
             with_value = next((m for m in found if m['open']), None)
@@ -97,7 +119,8 @@ class ClaudeSdk(Sdk):
                 kind = 'required'
             else:
                 kind = 'optional'
-            long_name = next((flag for flag in found[0]['flags'].split(', ') if flag.startswith('--')), spelling)
+            source = with_value or found[0]
+            long_name = next((flag for flag in source['flags'].split(', ') if flag.startswith('--')), spelling)
             option = Option(long_name, kind)
         self._resolved[spelling] = option
         return option

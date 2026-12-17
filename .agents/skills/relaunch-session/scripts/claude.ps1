@@ -98,21 +98,39 @@ function Get-OptionTable([string]$Exe) {
 }
 
 # A spelling `--help` lacks is looked up in the claude executable, which holds every option's
-# commander definition literal, hidden ones included ("--agent-id <id>"). The same spelling can be
-# defined by several subcommands, so it takes a value if any definition gives one. Reading the
-# executable costs seconds, so it happens only on a miss; the answer, $null included, is cached.
+# commander definition literal, hidden ones included (`--teammate-mode <mode>`, `"--agent-id <id>"`).
+# Modern Bun builds pack strings back-to-back without quotes, so matches scan narrow windows around
+# each literal occurrence of $Spelling and avoid crossing `--` boundaries between adjacent strings.
 function Resolve-Option([hashtable]$Table, [string]$Spelling, [string]$Exe) {
     if ($Table.ContainsKey($Spelling)) { return $Table[$Spelling] }
-    if ($null -eq $script:ExeText) { Write-Host 'Looking up hidden options in the claude binary; this takes about ten seconds.' }
     $script:ExeText ??= [Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes((Get-Command $Exe).Source))
-    $definition = '"(?<flags>(?:--?[\w-]+, )*' + [regex]::Escape($Spelling) + '(?:, --?[\w-]+)*)(?: (?<open>[<\[])[^>\]"]*?(?<many>\.\.\.)?[>\]])?"'
-    # A bare "--x" literal is any string, not evidence of a definition; a flag found only that way
-    # stays unknown, which binds no value just as a flag does.
-    $found = [regex]::Matches($script:ExeText, $definition).Where({ $_.Groups['open'].Success -or $_.Groups['flags'].Value.Contains(', ') })
+    $flag = '(?:--[a-z0-9]+(?:-[a-z0-9]+)*|(?<!--(?:[a-zA-Z0-9]|-(?=[a-zA-Z0-9]))*)-[a-zA-Z0-9]+)'
+    $definition = '(?<!claude )(?<![/-])(?<flags>(?:' + $flag + ', )*' + [regex]::Escape($Spelling) + '(?:, ' + $flag + ')*)(?: (?<open>[<\[])[^>\]"\r\n\x00]*?(?<many>\.\.\.)?[>\]])?'
+    $found = @()
+    $offset = 0
+    while ($offset -lt $script:ExeText.Length) {
+        $idx = $script:ExeText.IndexOf($Spelling, $offset, [StringComparison]::Ordinal)
+        if ($idx -lt 0) { break }
+        $start = [Math]::Max(0, $idx - 40)
+        $len = [Math]::Min($script:ExeText.Length - $start, $Spelling.Length + 100)
+        $window = $script:ExeText.Substring($start, $len)
+        $localIdx = $idx - $start
+        foreach ($m in [regex]::Matches($window, $definition)) {
+            $flagsGroup = $m.Groups['flags']
+            if ($localIdx -lt $flagsGroup.Index -or $localIdx -ge ($flagsGroup.Index + $flagsGroup.Length)) { continue }
+            $after = $window.Substring($m.Index + $m.Length)
+            if (-not $m.Groups['open'].Success -and $after -cmatch '^(?:[a-z0-9]|-(?!-))') { continue }
+            # A bare "--x" literal is any string, not evidence of a definition; a flag found only that way
+            # stays unknown, which binds no value just as a flag does.
+            if ($m.Groups['open'].Success -or $flagsGroup.Value.Contains(', ')) { $found += $m }
+        }
+        $offset = $idx + $Spelling.Length
+    }
     $option = if ($found.Count) {
         $withValue = $found.Where({ $_.Groups['open'].Success }, 'First') | Select-Object -First 1
         $kind = if (-not $withValue) { 'none' } elseif ($withValue.Groups['many'].Success) { 'variadic' } elseif ($withValue.Groups['open'].Value -eq '<') { 'required' } else { 'optional' }
-        $long = ($found[0].Groups['flags'].Value -split ', ').Where({ $_.StartsWith('--') }, 'First')[0]
+        $source = $withValue ?? $found[0]
+        $long = ($source.Groups['flags'].Value -split ', ').Where({ $_.StartsWith('--') }, 'First')[0]
         @{ Name = $long ?? $Spelling; Kind = $kind }
     }
     $Table[$Spelling] = $option
