@@ -148,8 +148,9 @@ $workerArgs = @('-Sdk', $Sdk, '-AgentPid', $agentPid, '-SessionId', $sessionId, 
 # Inside tmux (psmux) the pane carries both the interrupt and the typed line, so the worker skips
 # the console route. The pane counts only if the launching shell is its shell; a stale TMUX_PANE
 # inherited from elsewhere leaves the console route in use.
-if ($env:TMUX_PANE -and (Get-Command tmux -ErrorAction Ignore)) {
-    $paneShell = tmux display-message -p -t $env:TMUX_PANE '#{pane_pid}' 2>$null
+$tmux = (Get-Command tmux, psmux -ErrorAction Ignore | Select-Object -First 1).Source
+if ($env:TMUX_PANE -and $tmux) {
+    $paneShell = & $tmux display-message -p -t $env:TMUX_PANE '#{pane_pid}' 2>$null
     if ($LASTEXITCODE -eq 0 -and $paneShell -eq $shell.ProcessId) { $workerArgs += '-Pane', $env:TMUX_PANE }
     $global:LASTEXITCODE = 0
 }

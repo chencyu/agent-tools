@@ -37,13 +37,14 @@ function Get-RelaunchLine {
     return "& { $announce; Start-Sleep -Seconds $delay; $command @args }$promptArg"
 }
 
-# The tmux pane route: interrupts and typing go through `tmux send-keys`, which reach the shell's
+# The tmux pane route: interrupts and typing go through `send-keys`, which reach the shell's
 # console input without attaching to the agent's console. Same outcomes as SessionConsole.Restart.
 function Restart-ThroughTmux([string]$Line, [Action]$AfterExit) {
+    $tmux = (Get-Command tmux, psmux -ErrorAction Ignore | Select-Object -First 1).Source
     $agent = Get-Process -Id $AgentPid -ErrorAction Ignore
     $exited = -not $agent
     for ($press = 0; -not $exited -and $press -lt $CtrlCPresses; $press++) {
-        tmux send-keys -t $Pane C-c
+        & $tmux send-keys -t $Pane C-c
         $exited = $agent.WaitForExit($CtrlCIntervalMs)
     }
     if (-not $exited -and -not $agent.WaitForExit(15000)) { return [RestartResult]::StillRunning }
@@ -51,9 +52,9 @@ function Restart-ThroughTmux([string]$Line, [Action]$AfterExit) {
     if (-not $Line) { return [RestartResult]::Exited }
     # Let the shell process any trailing C-c already queued before typing the relaunch line.
     Start-Sleep -Milliseconds 200
-    tmux send-keys -t $Pane -l $Line
+    & $tmux send-keys -t $Pane -l $Line
     if ($LASTEXITCODE) { return [RestartResult]::InputFailed }
-    tmux send-keys -t $Pane Enter
+    & $tmux send-keys -t $Pane Enter
     if ($LASTEXITCODE) { return [RestartResult]::InputFailed }
     [RestartResult]::Relaunched
 }
