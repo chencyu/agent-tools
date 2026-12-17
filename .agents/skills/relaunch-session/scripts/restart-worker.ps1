@@ -42,14 +42,15 @@ function Get-RelaunchLine {
 function Restart-ThroughTmux([string]$Line, [Action]$AfterExit) {
     $agent = Get-Process -Id $AgentPid -ErrorAction Ignore
     $exited = -not $agent
-    # One press more than the console route's: when the agent is mid-turn, the first press only cancels the turn.
-    for ($press = 0; -not $exited -and $press -le $CtrlCPresses; $press++) {
+    for ($press = 0; -not $exited -and $press -lt $CtrlCPresses; $press++) {
         tmux send-keys -t $Pane C-c
         $exited = $agent.WaitForExit($CtrlCIntervalMs)
     }
     if (-not $exited -and -not $agent.WaitForExit(15000)) { return [RestartResult]::StillRunning }
     if ($AfterExit) { $AfterExit.Invoke() }
     if (-not $Line) { return [RestartResult]::Exited }
+    # Let the shell process any trailing C-c already queued before typing the relaunch line.
+    Start-Sleep -Milliseconds 200
     tmux send-keys -t $Pane -l $Line
     if ($LASTEXITCODE) { return [RestartResult]::InputFailed }
     tmux send-keys -t $Pane Enter

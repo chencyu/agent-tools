@@ -3,9 +3,12 @@
 $AgentName = 'Claude Code'
 $AgentCommand = 'claude'
 
-# Claude Code treats the first Ctrl+C as cancelling the turn and the second as exit.
-$CtrlCPresses = 2
-$CtrlCIntervalMs = 300
+# Exiting Claude Code from an active turn takes one Ctrl+C to cancel the turn (plus one to clear
+# any typed-ahead input), then two presses at the idle prompt (`ctrl+c again to exit`). A press
+# sent right after cancelling a turn can also be dropped before the prompt settles, so keep pressing
+# until the process exits.
+$CtrlCPresses = 10
+$CtrlCIntervalMs = 400
 
 # Options that choose or seed the conversation; a restart replaces them with --resume <current session>.
 # --remote and --prefill are hidden from --help.

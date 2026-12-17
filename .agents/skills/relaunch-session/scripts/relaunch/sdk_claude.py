@@ -16,8 +16,10 @@ OPTION_LINE = re.compile(r'^  (?:(-\w), )?(--[\w-]+)(?:, (--[\w-]+))?(?: ([<\[])
 class ClaudeSdk(Sdk):
     name = 'claude'
     label = 'Claude Code'
-    # The first interrupt cancels the turn and the second exits; a press is sent only while claude is running.
-    interrupt_presses = 3
+    # Exiting Claude Code from an active turn takes one interrupt to cancel the turn (plus one to
+    # clear typed-ahead input), then two presses at the idle prompt; a press sent right after an
+    # abort can be dropped before the prompt settles, so keep pressing until claude exits.
+    interrupt_presses = 10
     interrupt_interval = 0.5
     # Options that choose or seed the conversation; a restart replaces them with --resume <this session>.
     # --remote and --prefill are hidden from --help.
