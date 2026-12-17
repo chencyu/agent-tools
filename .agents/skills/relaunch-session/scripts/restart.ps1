@@ -42,7 +42,7 @@ function Write-RestartResult {
     foreach ($entry in $mine | Where-Object { $_[3] -eq 'TrustFailed' }) { "Trust could not be granted ($($entry[4])); the agent asks for it itself." }
     if ($last.Count -gt 4 -and $last[4]) { "Typed line: $($last[4])" }
 }
-if ($Result) { Write-RestartResult; return }
+if ($Result) { Write-RestartResult; exit 0 }
 
 # Index one past the values the agent's argument parser would bind to the option at $Start.
 function Get-OptionEnd([string[]]$Tokens, [int]$Start, [string]$Kind) {
@@ -151,6 +151,7 @@ $workerArgs = @('-Sdk', $Sdk, '-AgentPid', $agentPid, '-SessionId', $sessionId, 
 if ($env:TMUX_PANE -and (Get-Command tmux -ErrorAction Ignore)) {
     $paneShell = tmux display-message -p -t $env:TMUX_PANE '#{pane_pid}' 2>$null
     if ($LASTEXITCODE -eq 0 -and $paneShell -eq $shell.ProcessId) { $workerArgs += '-Pane', $env:TMUX_PANE }
+    $global:LASTEXITCODE = 0
 }
 if ($ExitOnly) { $workerArgs += '-ExitOnly' }
 else {
@@ -189,3 +190,4 @@ $worker = Join-Path $PSScriptRoot 'restart-worker.ps1'
 $commandLine = (@((Get-Command pwsh).Source, '-NoProfile', '-NonInteractive', '-File', $worker) + $workerArgs |
     ForEach-Object { '"' + "$_".Replace('"', '\"') + '"' }) -join ' '
 [SessionConsole]::StartWithoutWindow($commandLine) | Out-Null
+exit 0

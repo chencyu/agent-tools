@@ -51,6 +51,8 @@ function Test-FolderTrusted([string]$Dir, [string[]]$Trusted, [switch]$NoGitRoot
     $covering = @(for ($d = $Dir; $d; $d = Split-Path -Parent $d) { $d.TrimEnd('\') })
     $root = if (-not $NoGitRoot -and (Get-Command git -ErrorAction Ignore)) { git -C $Dir rev-parse --show-toplevel 2>$null }
     if ($LASTEXITCODE -eq 0 -and $root) { $covering += [IO.Path]::GetFullPath($root).TrimEnd('\') }
+    # Non-repo directories make git exit 128; clear it so a handled probe never leaks as the script's exit code.
+    $global:LASTEXITCODE = 0
     # -contains compares case-insensitively, as Windows paths do.
     [bool]$Trusted.Where({ $covering -contains $_.TrimEnd('\') })
 }

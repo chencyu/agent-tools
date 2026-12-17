@@ -34,6 +34,8 @@ $ClaudeConfig = Join-Path ($env:CLAUDE_CONFIG_DIR ?? $HOME) '.claude.json'
 function Get-TrustKey([string]$Dir) {
     $commonDir = if (Get-Command git -ErrorAction Ignore) { git -C $Dir rev-parse --path-format=absolute --git-common-dir 2>$null }
     $inRepo = $LASTEXITCODE -eq 0 -and $commonDir
+    # Non-repo directories make git exit 128; clear it so a handled probe never leaks as the script's exit code.
+    $global:LASTEXITCODE = 0
     $root = if ($inRepo) { Split-Path $commonDir -Parent } else { [IO.Path]::GetFullPath($Dir).TrimEnd('\') }
     @{ Key = $root.Replace('\', '/'); InRepo = [bool]$inRepo }
 }
