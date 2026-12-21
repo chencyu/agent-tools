@@ -8,6 +8,9 @@ param(
     [Parameter()]
     [ValidateSet(".agents", ".claude", ".codex", ".github", ".copilot")]
     $AgentDirName = $null,
+    [Parameter()]
+    [ValidateNotNullOrEmpty()]
+    [string]$TargetRoot = $HOME,
     # Entries to switch, e.g. @{ "skills/chrome-use" = "on"; "agents/foo" = "off" }; unlisted entries stay as they are
     [Parameter()]
     [hashtable]$Pick,
@@ -63,6 +66,12 @@ $selected_agent_profile = switch ($Agent) {
 
 $ErrorActionPreference = "Stop"
 
+$target_root = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($TargetRoot)
+$target_root_item = Get-Item -LiteralPath $target_root -Force -ErrorAction SilentlyContinue
+if ($target_root_item -and (-not $target_root_item.PSIsContainer -or -not (Test-Path -LiteralPath $target_root -PathType Container))) {
+    throw "TargetRoot exists and is not a directory: $target_root"
+}
+
 $REPO_DIR = (Get-Item -Path $PSScriptRoot).Parent.FullName
 $SOURCE_DIR = Join-Path -Path $REPO_DIR -ChildPath ".agents"
 
@@ -73,21 +82,21 @@ $entry_specs = @(
         Suffix    = ""
         Directory = $true
         Source    = Join-Path -Path $SOURCE_DIR -ChildPath "skills"
-        Target    = Join-Path -Path $HOME -ChildPath $selected_agent_profile.SkillsTargetDir
+        Target    = Join-Path -Path $target_root -ChildPath $selected_agent_profile.SkillsTargetDir
     }
     [pscustomobject]@{
         Kind      = "agents"
         Suffix    = ".agent.md"
         Directory = $false
         Source    = Join-Path -Path $SOURCE_DIR -ChildPath "agents"
-        Target    = Join-Path -Path $HOME -ChildPath $selected_agent_profile.AgentsTargetDir
+        Target    = Join-Path -Path $target_root -ChildPath $selected_agent_profile.AgentsTargetDir
     }
     [pscustomobject]@{
         Kind      = "instructions"
         Suffix    = ".instructions.md"
         Directory = $false
         Source    = Join-Path -Path $SOURCE_DIR -ChildPath "instructions"
-        Target    = Join-Path -Path $HOME -ChildPath $selected_agent_profile.InstructionsTargetDir
+        Target    = Join-Path -Path $target_root -ChildPath $selected_agent_profile.InstructionsTargetDir
     }
 )
 
