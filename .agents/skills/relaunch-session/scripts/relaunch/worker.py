@@ -1,6 +1,6 @@
 """Started detached by `__main__` so it outlives the tool call that requested the restart.
 
-Outcome of each run is appended to <tmp>/relaunch-session.log as
+Outcome of each run is appended to /tmp/relaunch-session.log as
 `<time> <sdk> <session id> <result> <typed line>`. A failed trust grant adds a line whose result
 is TrustFailed and whose last field is the error. The one argument is the JSON payload of `__main__`.
 """
@@ -12,7 +12,6 @@ import shlex
 import signal
 import subprocess
 import sys
-import tempfile
 import time
 from datetime import datetime
 from pathlib import Path
@@ -20,7 +19,11 @@ from pathlib import Path
 from .proc import is_alive, read_stat
 from .sdk import Payload, Sdk, load_sdk
 
-LOG = Path(tempfile.gettempdir()) / 'relaunch-session.log'
+# Not tempfile.gettempdir(): copilot points each process's TMPDIR at a directory of its own
+# (/tmp/copilot-<uuid>), so the resumed session, a new process, would look for the log and the
+# prompt file somewhere else.
+TEMP_DIR = Path('/tmp')
+LOG = TEMP_DIR / 'relaunch-session.log'
 FORCE_EXIT_WAIT = 15
 SHELL_READY_TIMEOUT = 30
 POLL = 0.1

@@ -18,7 +18,6 @@ import os
 import shutil
 import subprocess
 import sys
-import tempfile
 from dataclasses import asdict, replace
 from pathlib import Path
 
@@ -29,6 +28,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from relaunch.launch_args import arg_groups, assert_extra_args, kept_launch_args  # noqa: E402
 from relaunch.proc import device_of, read_argv, read_comm, read_stat, tty_device  # noqa: E402
 from relaunch.sdk import ArgGroup, Payload, RestartError, Sdk, load_sdk  # noqa: E402
+from relaunch.worker import LOG, TEMP_DIR  # noqa: E402
 
 # Shells whose command syntax the typed relaunch line is written in.
 POSIX_SHELLS = frozenset({'bash', 'zsh', 'sh', 'dash', 'ksh', 'ash'})
@@ -82,7 +82,7 @@ def tmux_pane_for(shell_pid: int, label: str) -> str:
 def write_prompt_file(sdk: Sdk, session_id: str, prompt: str) -> str:
     # Kept in a file so the typed line stays short: newlines, quotes, and non-ASCII text in the
     # prompt cannot be typed as keystrokes reliably.
-    path = Path(tempfile.gettempdir()) / f'{sdk.name}-restart-{session_id}.prompt'
+    path = TEMP_DIR / f'{sdk.name}-restart-{session_id}.prompt'
     descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(descriptor, 'w', encoding='utf-8') as file:
         file.write(prompt)
@@ -118,8 +118,7 @@ def report_result(sdk: Sdk) -> None:
     session_id = sdk.session_id()
     if not session_id:
         raise RestartError(f"No {sdk.label} session id in this shell's environment; run it from a {sdk.label} tool call.")
-    log = Path(tempfile.gettempdir()) / 'relaunch-session.log'
-    entries = [line.split(' ', 4) for line in (log.read_text(encoding='utf-8').splitlines() if log.exists() else [])]
+    entries = [line.split(' ', 4) for line in (LOG.read_text(encoding='utf-8').splitlines() if LOG.exists() else [])]
     mine = [entry for entry in entries if len(entry) >= 4 and entry[1] == sdk.name and entry[2] == session_id]
     outcomes = [entry for entry in mine if entry[3] != 'TrustFailed']
     if not outcomes:
@@ -127,7 +126,7 @@ def report_result(sdk: Sdk) -> None:
         return
     time_stamp, _, _, result, *typed = outcomes[-1]
     print(f'{time_stamp} {result}: {LOG_RESULTS.get(result, "unknown result")}')
-    if result == 'Relaunched' and (Path(tempfile.gettempdir()) / f'{sdk.name}-restart-{session_id}.prompt').exists():
+    if result == 'Relaunched' and (TEMP_DIR / f'{sdk.name}-restart-{session_id}.prompt').exists():
         print('The prompt file still exists, so the typed line never ran.')
     for entry in mine:
         if entry[3] == 'TrustFailed':
