@@ -108,6 +108,7 @@ LOG_RESULTS = {
     'Relaunched': 'The relaunch line was typed into the shell.',
     'Exited': 'The agent exited; nothing was relaunched, as requested.',
     'StillRunning': 'The agent did not exit; nothing was typed. Tell the user.',
+    'PaneMismatch': "The tmux pane was no longer the launching shell's own; no key was sent. Tell the user.",
     'ShellNotReading': 'The agent exited but its shell never returned to a prompt; nothing was typed. Tell the user.',
     'InputFailed': 'The agent exited but typing the relaunch line failed. Tell the user to relaunch by hand.',
 }

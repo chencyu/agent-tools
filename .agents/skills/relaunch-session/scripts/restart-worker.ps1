@@ -3,7 +3,7 @@
 # A failed trust grant adds a line whose result is TrustFailed and whose last field is the error.
 # -ResumeArgs (the relaunch's arguments) and -Trust (what Get-ExtraArgTrust returned) are
 # restart.ps1's base64 UTF-8 JSON string arrays.
-param([string]$Sdk, [uint32]$AgentPid, [string]$SessionId, [uint32]$ToolCallPid, [switch]$ExitOnly, [string]$ResumeArgs, [string]$Trust, [string]$PromptFile, [double]$DelaySeconds, [string]$Pane)
+param([string]$Sdk, [uint32]$AgentPid, [string]$SessionId, [uint32]$ToolCallPid, [switch]$ExitOnly, [string]$ResumeArgs, [string]$Trust, [string]$PromptFile, [double]$DelaySeconds, [string]$Pane, [uint32]$PanePid)
 
 Add-Type -Path "$PSScriptRoot\SessionConsole.cs"
 . "$PSScriptRoot\$Sdk.ps1"
@@ -39,8 +39,16 @@ function Get-RelaunchLine {
 
 # The tmux pane route: interrupts and typing go through `send-keys`, which reach the shell's
 # console input without attaching to the agent's console. Same outcomes as SessionConsole.Restart.
+$tmux = (Get-Command tmux, psmux -ErrorAction Ignore | Select-Object -First 1).Source
+
+# The pane must still be the launching shell's own before any key goes to it.
+function Test-PaneOwner {
+    $paneShell = & $tmux display-message -p -t $Pane '#{pane_pid}' 2>$null
+    $LASTEXITCODE -eq 0 -and "$paneShell" -eq "$PanePid"
+}
+
 function Restart-ThroughTmux([string]$Line, [Action]$AfterExit) {
-    $tmux = (Get-Command tmux, psmux -ErrorAction Ignore | Select-Object -First 1).Source
+    if (-not (Test-PaneOwner)) { return 'PaneMismatch' }
     $agent = Get-Process -Id $AgentPid -ErrorAction Ignore
     $exited = -not $agent
     for ($press = 0; -not $exited -and $press -lt $CtrlCPresses; $press++) {
@@ -52,6 +60,7 @@ function Restart-ThroughTmux([string]$Line, [Action]$AfterExit) {
     if (-not $Line) { return [RestartResult]::Exited }
     # Let the shell process any trailing C-c already queued before typing the relaunch line.
     Start-Sleep -Milliseconds 200
+    if (-not (Test-PaneOwner)) { return 'PaneMismatch' }
     & $tmux send-keys -t $Pane -l $Line
     if ($LASTEXITCODE) { return [RestartResult]::InputFailed }
     & $tmux send-keys -t $Pane Enter

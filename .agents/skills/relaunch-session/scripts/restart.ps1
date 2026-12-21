@@ -22,6 +22,7 @@ $ResultMeanings = @{
     Exited          = 'The agent exited; nothing was relaunched, as requested.'
     AttachFailed    = 'The agent exited but its console could not be attached; nothing was typed. Tell the user.'
     StillRunning    = 'The agent did not exit; nothing was typed. Tell the user.'
+    PaneMismatch    = 'The tmux pane addressed was not the launching shell''s own; no key was sent. Tell the user.'
     ShellNotReading = 'The agent exited but its shell never returned to a prompt; nothing was typed. Tell the user.'
     InputFailed     = 'The agent exited but typing the relaunch line failed. Tell the user to relaunch by hand.'
 }
@@ -146,12 +147,16 @@ if (-not $toolCall) { throw "This shell does not descend from $AgentName (PID $a
 
 $workerArgs = @('-Sdk', $Sdk, '-AgentPid', $agentPid, '-SessionId', $sessionId, '-ToolCallPid', $toolCall.ProcessId)
 # Inside tmux (psmux) the pane carries both the interrupt and the typed line, so the worker skips
-# the console route. The pane counts only if the launching shell is its shell; a stale TMUX_PANE
-# inherited from elsewhere leaves the console route in use.
+# the console route. A pane id such as %1 repeats in every psmux session, so a bare id reaches
+# whichever session answers first; the pane is found by its shell's pid among all panes and
+# addressed as session id:window id.pane id, which is unique. A stale TMUX_PANE inherited from
+# elsewhere finds no pane and leaves the console route in use.
 $tmux = (Get-Command tmux, psmux -ErrorAction Ignore | Select-Object -First 1).Source
 if ($env:TMUX_PANE -and $tmux) {
-    $paneShell = & $tmux display-message -p -t $env:TMUX_PANE '#{pane_pid}' 2>$null
-    if ($LASTEXITCODE -eq 0 -and $paneShell -eq $shell.ProcessId) { $workerArgs += '-Pane', $env:TMUX_PANE }
+    $paneTarget = & $tmux list-panes -a -F '#{session_id}:#{window_id}.#{pane_id} #{pane_pid}' 2>$null |
+        ForEach-Object { $address, $panePid = $_ -split ' ', 2; if ($panePid -eq $shell.ProcessId) { $address } } |
+        Select-Object -First 1
+    if ($paneTarget) { $workerArgs += '-Pane', $paneTarget, '-PanePid', $shell.ProcessId }
     $global:LASTEXITCODE = 0
 }
 if ($ExitOnly) { $workerArgs += '-ExitOnly' }

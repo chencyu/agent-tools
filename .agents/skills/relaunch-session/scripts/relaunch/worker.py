@@ -16,7 +16,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from .proc import is_alive, read_stat
+from .proc import device_of, is_alive, read_stat, tty_device
 from .sdk import Payload, Sdk, load_sdk
 
 # Not tempfile.gettempdir(): copilot points each process's TMPDIR at a directory of its own
@@ -54,6 +54,21 @@ def exit_agent(sdk: Sdk, pid: int) -> bool:
         if wait_until_gone(pid, sdk.interrupt_interval):
             return True
     return wait_until_gone(pid, FORCE_EXIT_WAIT)
+
+
+def tmux(*args: str) -> subprocess.CompletedProcess[str]:
+    # tmux writes UTF-8; the detached worker's locale may not be, and the prompt glyph must survive decoding.
+    return subprocess.run(['tmux', *args], capture_output=True, encoding='utf-8', errors='replace')
+
+
+def pane_holds_shell(pane: str, shell_pid: int) -> bool:
+    """The pane must still be the launching shell's terminal before any key goes to it."""
+    pane_tty = tmux('display-message', '-p', '-t', pane, '#{pane_tty}').stdout.strip()
+    shell = read_stat(shell_pid)
+    try:
+        return bool(pane_tty) and shell is not None and device_of(pane_tty) == tty_device(shell.tty_nr)
+    except OSError:
+        return False
 
 
 def shell_is_reading(shell_pid: int) -> bool:
@@ -104,7 +119,9 @@ def main(payload: Payload) -> None:
     # for that call's process to end; the margin covers the agent recording the result after the exit.
     wait_until_gone(payload.tool_call_pid, float('inf'))
     time.sleep(0.5)
-    if not exit_agent(sdk, payload.agent_pid):
+    if payload.pane and not pane_holds_shell(payload.pane, payload.shell_pid):
+        result = 'PaneMismatch'
+    elif not exit_agent(sdk, payload.agent_pid):
         result = 'StillRunning'
     elif payload.exit_only:
         result = 'Exited'
@@ -112,6 +129,8 @@ def main(payload: Payload) -> None:
         grant_trust(sdk, session_id, list(payload.trust))
         if not shell_is_reading(payload.shell_pid):
             result = 'ShellNotReading'
+        elif not pane_holds_shell(payload.pane, payload.shell_pid):
+            result = 'PaneMismatch'
         else:
             result = 'Relaunched' if type_into_pane(payload.pane, line) else 'InputFailed'
     # Only a typed relaunch line consumes the prompt file; on every other outcome nothing will read it.
