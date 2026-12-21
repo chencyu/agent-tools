@@ -37,9 +37,23 @@ function Get-RelaunchLine {
     return "& { $announce; Start-Sleep -Seconds $delay; $command @args }$promptArg"
 }
 
-# The tmux pane route: interrupts and typing go through `send-keys`, which reach the shell's
-# console input without attaching to the agent's console. Same outcomes as SessionConsole.Restart.
+# The tmux pane route: the agent is asked to exit by its own exit command and the relaunch line is
+# typed, both through `send-keys`, without attaching to the agent's console. Every step waits for
+# a state it observes (the command shown in the input box, the process gone, the shell in the
+# foreground), never for a time, so no interval decides the outcome; the bounds below only end a
+# wait that would otherwise never end.
 $tmux = (Get-Command tmux, psmux -ErrorAction Ignore | Select-Object -First 1).Source
+# tmux writes UTF-8, but a process started without a window decodes native output with the
+# system ANSI code page (big5 here), which turns the prompt glyph into '?' and hides it from Wait-PaneText.
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+$ExitAttempts = 3
+$InputShownSeconds = 5
+$ExitWaitMs = 10000
+$ShellReadySeconds = 30
+# Clears the input box from its end, line by line, whatever it holds: the user's draft, typed-ahead
+# text, or a prompt put back by a cancelled turn. On an empty box each key does nothing, and none of
+# them cancels a turn, arms an exit or answers a dialog.
+$ClearInputKeys = @(1..200 | ForEach-Object { 'C-u'; 'BSpace' })
 
 # The pane must still be the launching shell's own before any key goes to it.
 function Test-PaneOwner {
@@ -47,19 +61,54 @@ function Test-PaneOwner {
     $LASTEXITCODE -eq 0 -and "$paneShell" -eq "$PanePid"
 }
 
+function Wait-PaneText([string]$Pattern, [double]$Seconds) {
+    $deadline = (Get-Date).AddSeconds($Seconds)
+    do {
+        if ((& $tmux capture-pane -p -t $Pane) -match $Pattern) { return $true }
+        Start-Sleep -Milliseconds 100
+    } while ((Get-Date) -lt $deadline)
+    $false
+}
+
+# The shell reads typed keys only once it is the pane's foreground process again; the agent's own
+# children (MCP servers and the like) can hold the foreground a moment after the agent is gone.
+function Wait-ShellForeground {
+    $shellName = (Get-Process -Id $PanePid -ErrorAction Ignore).ProcessName
+    $deadline = (Get-Date).AddSeconds($ShellReadySeconds)
+    $steady = 0
+    while ($shellName -and (Get-Date) -lt $deadline) {
+        $steady = if ((& $tmux display-message -p -t $Pane '#{pane_current_command}') -eq $shellName) { $steady + 1 } else { 0 }
+        if ($steady -ge 3) { return $true }
+        Start-Sleep -Milliseconds 100
+    }
+    $false
+}
+
 function Restart-ThroughTmux([string]$Line, [Action]$AfterExit) {
     if (-not (Test-PaneOwner)) { return 'PaneMismatch' }
     $agent = Get-Process -Id $AgentPid -ErrorAction Ignore
-    $exited = -not $agent
-    for ($press = 0; -not $exited -and $press -lt $CtrlCPresses; $press++) {
-        & $tmux send-keys -t $Pane C-c
-        $exited = $agent.WaitForExit($CtrlCIntervalMs)
+    $shown = "$([regex]::Escape($InputPrompt))\s*$([regex]::Escape($ExitCommand))(\s|$)"
+    for ($attempt = 0; $agent -and -not $agent.HasExited -and $attempt -lt $ExitAttempts; $attempt++) {
+        & $tmux send-keys -t $Pane @ClearInputKeys
+        & $tmux send-keys -t $Pane -l $ExitCommand
+        # Enter is pressed only on the command in the input box: in a menu or a question it would
+        # confirm whatever is highlighted.
+        if (-not (Wait-PaneText $shown $InputShownSeconds)) { continue }
+        & $tmux send-keys -t $Pane Enter
+        if ($agent.WaitForExit($ExitWaitMs)) { break }
+        if ($ExitBlockedPattern -and (Wait-PaneText $ExitBlockedPattern 0)) {
+            # Its own dialog asks what to do with the work still running; the answer is the agent's.
+            & $tmux send-keys -t $Pane Escape
+            return 'BackgroundWork'
+        }
     }
-    if (-not $exited -and -not $agent.WaitForExit(15000)) { return [RestartResult]::StillRunning }
+    if ($agent -and -not $agent.HasExited) {
+        & $tmux send-keys -t $Pane @ClearInputKeys
+        return [RestartResult]::StillRunning
+    }
     if ($AfterExit) { $AfterExit.Invoke() }
     if (-not $Line) { return [RestartResult]::Exited }
-    # Let the shell process any trailing C-c already queued before typing the relaunch line.
-    Start-Sleep -Milliseconds 200
+    if (-not (Wait-ShellForeground)) { return [RestartResult]::ShellNotReading }
     if (-not (Test-PaneOwner)) { return 'PaneMismatch' }
     & $tmux send-keys -t $Pane -l $Line
     if ($LASTEXITCODE) { return [RestartResult]::InputFailed }
@@ -70,7 +119,7 @@ function Restart-ThroughTmux([string]$Line, [Action]$AfterExit) {
 
 $line = if ($ExitOnly) { $null } else { Get-RelaunchLine }
 
-# Ctrl+C during the requesting tool call would record it as interrupted, so the exit waits for
+# An exit during the requesting tool call would record it as interrupted, so the exit waits for
 # that call's process to end; the margin covers the agent recording the result after the exit.
 Wait-Process -Id $ToolCallPid -ErrorAction Ignore
 Start-Sleep -Milliseconds 500

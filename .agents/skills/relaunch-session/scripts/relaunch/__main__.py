@@ -107,7 +107,8 @@ def report_notices(sdk: Sdk, kept_groups: list[ArgGroup], extra_groups: list[Arg
 LOG_RESULTS = {
     'Relaunched': 'The relaunch line was typed into the shell.',
     'Exited': 'The agent exited; nothing was relaunched, as requested.',
-    'StillRunning': 'The agent did not exit; nothing was typed. Tell the user.',
+    'StillRunning': 'The agent did not exit; no relaunch line was typed. Tell the user.',
+    'BackgroundWork': 'The agent would not exit while its background work ran, so it was left running; nothing was relaunched. Stop that work, then restart again.',
     'PaneMismatch': "The tmux pane was no longer the launching shell's own; no key was sent. Tell the user.",
     'ShellNotReading': 'The agent exited but its shell never returned to a prompt; nothing was typed. Tell the user.',
     'InputFailed': 'The agent exited but typing the relaunch line failed. Tell the user to relaunch by hand.',
@@ -148,7 +149,13 @@ def main() -> None:
         raise RestartError(f"No {sdk.label} process or session id in this shell's environment; run it from a {sdk.label} tool call.")
     shell_pid = agent_stat.ppid
     payload = Payload(sdk.name, agent_pid, shell_pid, session_id, tool_call_pid(agent_pid), options.exit_only)
-    if not options.exit_only:
+    if options.exit_only:
+        # In a pane the exit is typed as the agent's exit command; outside tmux it interrupts.
+        try:
+            payload = replace(payload, pane=tmux_pane_for(shell_pid, sdk.label))
+        except RestartError:
+            pass
+    else:
         pane = tmux_pane_for(shell_pid, sdk.label)
         # Built here, while the agent runs: its command line is readable only then, and a rejected
         # extra arg must fail this call rather than leave the agent exited.

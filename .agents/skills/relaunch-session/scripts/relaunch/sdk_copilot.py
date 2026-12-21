@@ -20,8 +20,9 @@ OPTION_LINE = re.compile(
 class CopilotSdk(Sdk):
     name = 'copilot'
     label = 'Copilot CLI'
-    # Each interrupt takes one step: cancel the turn, clear the input, arm the exit confirmation,
-    # then quit. The requesting turn is usually still running when the presses start.
+    # Outside tmux each interrupt takes one step: cancel the turn, clear the input, arm the exit
+    # confirmation, then quit. The requesting turn is usually still running when the presses start.
+    # In a pane copilot runs /exit at once, also mid-turn, and exits with background tasks running.
     interrupt_presses = 5
     interrupt_interval = 0.5
     # Options that choose or seed the conversation; a restart replaces them with --resume <this session>.

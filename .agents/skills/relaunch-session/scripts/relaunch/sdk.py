@@ -62,9 +62,15 @@ def git_output(directory: str, *args: str) -> str | None:
 class Sdk(ABC):
     name: str
     label: str
-    # Seconds between interrupts, and how many are sent before giving up on a graceful exit.
+    # Outside tmux the exit interrupts: seconds between interrupts, and how many are sent before
+    # giving up on a graceful exit.
     interrupt_presses: int
     interrupt_interval: float
+    # In a tmux pane the exit command is typed into the input box after the prompt mark instead.
+    input_prompt: str = '\u276f'
+    exit_command: str = '/exit'
+    # What the agent shows when it asks, rather than exits, because background work still runs.
+    exit_blocked_pattern: str | None = None
     session_selectors: frozenset[str]
     extra_arg_rejects: frozenset[str]
     # Kind assumed for an option missing from the option table.

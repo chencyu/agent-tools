@@ -5,10 +5,17 @@ $AgentName = 'Copilot CLI'
 # process already received, so the relaunch would repeat them. PATH resolves it as a wrapper would.
 $AgentCommand = 'copilot.exe'
 
-# Each Ctrl+C takes one step: cancel the turn, clear the input, arm the exit confirmation, then
-# quit. The requesting turn is usually still running when the presses start, so press until it exits.
+# On the console route (no tmux pane) each Ctrl+C takes one step: cancel the turn, clear the
+# input, arm the exit confirmation, then quit. The requesting turn is usually still running when
+# the presses start, so press until it exits.
 $CtrlCPresses = 5
 $CtrlCIntervalMs = 500
+
+# The pane route types the exit command into the input box instead; copilot runs it at once, also
+# mid-turn, and exits with background tasks running, so no dialog can stop it.
+$InputPrompt = [string][char]0x276F
+$ExitCommand = '/exit'
+$ExitBlockedPattern = $null
 
 # Options that choose or seed the conversation; a restart replaces them with --resume <current session>.
 # The hidden --worktree, --cloud, and --new-session-id start a new session and clap refuses them with --resume.

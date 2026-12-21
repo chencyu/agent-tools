@@ -3,12 +3,17 @@
 $AgentName = 'Claude Code'
 $AgentCommand = 'claude'
 
-# Exiting Claude Code from an active turn takes one Ctrl+C to cancel the turn (plus one to clear
-# any typed-ahead input), then two presses at the idle prompt (`ctrl+c again to exit`). A press
-# sent right after cancelling a turn can also be dropped before the prompt settles, so keep pressing
-# until the process exits.
+# The console route (no tmux pane) interrupts: one Ctrl+C cancels a turn (plus one to clear any
+# typed-ahead input), then two at the idle prompt (`ctrl+c again to exit`). A press sent right after
+# cancelling a turn can also be dropped before the prompt settles, so keep pressing until it exits.
 $CtrlCPresses = 10
 $CtrlCIntervalMs = 400
+
+# The pane route types the exit command into the input box instead; claude runs it at once, also
+# mid-turn. With background work running claude asks what to do with it rather than exiting.
+$InputPrompt = [string][char]0x276F
+$ExitCommand = '/exit'
+$ExitBlockedPattern = 'Background work is running'
 
 # Options that choose or seed the conversation; a restart replaces them with --resume <current session>.
 # --remote and --prefill are hidden from --help.

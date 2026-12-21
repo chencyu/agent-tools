@@ -8,6 +8,7 @@ is TrustFailed and whose last field is the error. The one argument is the JSON p
 import json
 import math
 import os
+import re
 import shlex
 import signal
 import subprocess
@@ -27,6 +28,15 @@ LOG = TEMP_DIR / 'relaunch-session.log'
 FORCE_EXIT_WAIT = 15
 SHELL_READY_TIMEOUT = 30
 POLL = 0.1
+# The pane route waits for states it observes, never for a time; these bounds only end a wait
+# that would otherwise never end.
+EXIT_ATTEMPTS = 3
+INPUT_SHOWN_TIMEOUT = 5
+EXIT_WAIT = 10
+# Clears the input box from its end, line by line, whatever it holds: the user's draft, typed-ahead
+# text, or a prompt put back by a cancelled turn. On an empty box each key does nothing, and none of
+# them cancels a turn, arms an exit or answers a dialog.
+CLEAR_INPUT_KEYS = ['C-u', 'BSpace'] * 200
 
 
 def log(sdk: Sdk, session_id: str, result: str, line: str = '') -> None:
@@ -44,8 +54,8 @@ def wait_until_gone(pid: int, seconds: float) -> bool:
 
 
 def exit_agent(sdk: Sdk, pid: int) -> bool:
-    """Interrupts the agent until it exits: each SIGINT advances it one step toward exit (cancel
-    the turn, clear input, confirm), so presses repeat, one interval apart."""
+    """Outside tmux, interrupts the agent until it exits: each SIGINT advances it one step toward
+    exit (cancel the turn, clear input, confirm), so presses repeat, one interval apart."""
     for _ in range(sdk.interrupt_presses):
         try:
             os.kill(pid, signal.SIGINT)
@@ -69,6 +79,41 @@ def pane_holds_shell(pane: str, shell_pid: int) -> bool:
         return bool(pane_tty) and shell is not None and device_of(pane_tty) == tty_device(shell.tty_nr)
     except OSError:
         return False
+
+
+def wait_for_pane_text(pane: str, pattern: str, seconds: float) -> bool:
+    deadline = time.monotonic() + seconds
+    while True:
+        if re.search(pattern, tmux('capture-pane', '-p', '-t', pane).stdout, re.MULTILINE):
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(POLL)
+
+
+def exit_through_pane(sdk: Sdk, pid: int, pane: str) -> str:
+    """Types the agent's own exit command; returns '' once the agent is gone, else the result."""
+    shown = re.escape(sdk.input_prompt) + r'\s*' + re.escape(sdk.exit_command) + r'(\s|$)'
+    for _ in range(EXIT_ATTEMPTS):
+        if not is_alive(pid):
+            return ''
+        tmux('send-keys', '-t', pane, *CLEAR_INPUT_KEYS)
+        tmux('send-keys', '-t', pane, '-l', sdk.exit_command)
+        # Enter is pressed only on the command in the input box: in a menu or a question it would
+        # confirm whatever is highlighted.
+        if not wait_for_pane_text(pane, shown, INPUT_SHOWN_TIMEOUT):
+            continue
+        tmux('send-keys', '-t', pane, 'Enter')
+        if wait_until_gone(pid, EXIT_WAIT):
+            return ''
+        if sdk.exit_blocked_pattern and wait_for_pane_text(pane, re.escape(sdk.exit_blocked_pattern), 0):
+            # Its own dialog asks what to do with the work still running; the answer is the agent's.
+            tmux('send-keys', '-t', pane, 'Escape')
+            return 'BackgroundWork'
+    if not is_alive(pid):
+        return ''
+    tmux('send-keys', '-t', pane, *CLEAR_INPUT_KEYS)
+    return 'StillRunning'
 
 
 def shell_is_reading(shell_pid: int) -> bool:
@@ -115,14 +160,18 @@ def main(payload: Payload) -> None:
     session_id = payload.session_id
     prompt_file = payload.prompt_file
     line = '' if payload.exit_only else relaunch_line(sdk, list(payload.resume_args), prompt_file, payload.delay)
-    # An interrupt during the requesting tool call would record it as interrupted, so the exit waits
+    # An exit during the requesting tool call would record it as interrupted, so the exit waits
     # for that call's process to end; the margin covers the agent recording the result after the exit.
     wait_until_gone(payload.tool_call_pid, float('inf'))
     time.sleep(0.5)
     if payload.pane and not pane_holds_shell(payload.pane, payload.shell_pid):
-        result = 'PaneMismatch'
-    elif not exit_agent(sdk, payload.agent_pid):
-        result = 'StillRunning'
+        exit_failure = 'PaneMismatch'
+    elif payload.pane:
+        exit_failure = exit_through_pane(sdk, payload.agent_pid, payload.pane)
+    else:
+        exit_failure = '' if exit_agent(sdk, payload.agent_pid) else 'StillRunning'
+    if exit_failure:
+        result = exit_failure
     elif payload.exit_only:
         result = 'Exited'
     else:
