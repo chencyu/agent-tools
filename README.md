@@ -92,6 +92,8 @@ scripts/install-link.sh -a <agent|copilot|claude>
 
 The `-AgentDirName` (PowerShell) and `-d` (shell) option overrides the agent directory name. For `copilot`, skills always stay in `.agents/skills`.
 
+The `-TargetRoot` (PowerShell) and `-t` (shell) option sets the base directory instead of `$HOME`, for example a repository root (`-TargetRoot C:\path\to\repo` or `-t /path/to/repo`). It applies to full install, `--list`, `--pick`, and dangling-link cleanup.
+
 Re-running the installer is safe:
 
 - A link that already points into this repository is left unchanged.

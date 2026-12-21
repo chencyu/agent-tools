@@ -7,11 +7,12 @@ shopt -s nullglob dotglob
 
 usage() {
     cat <<EOF
-Usage: $(basename "$0") [-a AGENT] [-d AGENT_DIR_NAME] [--list | --pick ITEMS]
+Usage: $(basename "$0") [-a AGENT] [-d AGENT_DIR_NAME] [-t TARGET_ROOT] [--list | --pick ITEMS]
 
 Options:
   -a AGENT            Agent profile: agent | claude | codex | github | copilot (default: agent)
   -d AGENT_DIR_NAME   Override agent directory; Copilot skills remain in .agents
+  -t TARGET_ROOT      Base directory for target folders (default: \$HOME)
   --list              Print the on/off state of every pickable entry; changes nothing
   --pick ITEMS        Switch only the listed entries, leaving the others as they are.
                       ITEMS is comma-separated KEY=on|off, e.g. skills/chrome-use=on,agents/foo=off
@@ -37,14 +38,16 @@ set -- ${args[@]+"${args[@]}"}
 
 AGENT="agent"
 AGENT_DIR_NAME=""
+TARGET_ROOT="$HOME"
 LIST=0
 PICK_GIVEN=0
 PICK=""
 
-while getopts ":a:d:hlp:" opt; do
+while getopts ":a:d:t:hlp:" opt; do
     case "$opt" in
         a) AGENT="$OPTARG" ;;
         d) AGENT_DIR_NAME="$OPTARG" ;;
+        t) TARGET_ROOT="$OPTARG" ;;
         l) LIST=1 ;;
         p) PICK_GIVEN=1; PICK="$OPTARG" ;;
         h) usage; exit 0 ;;
@@ -69,6 +72,23 @@ if [ -n "$AGENT_DIR_NAME" ]; then
         .agents|.claude|.codex|.github|.copilot) ;;
         *) echo "Invalid agent dir name: $AGENT_DIR_NAME" >&2; usage; exit 1 ;;
     esac
+fi
+
+if [ -z "$TARGET_ROOT" ]; then
+    echo "TARGET_ROOT must not be empty." >&2
+    usage
+    exit 1
+fi
+case "$TARGET_ROOT" in
+    /*) ;;
+    *) TARGET_ROOT="$PWD/$TARGET_ROOT" ;;
+esac
+while [ "$TARGET_ROOT" != "/" ] && [ "${TARGET_ROOT%/}" != "$TARGET_ROOT" ]; do
+    TARGET_ROOT="${TARGET_ROOT%/}"
+done
+if { [ -e "$TARGET_ROOT" ] || [ -L "$TARGET_ROOT" ]; } && [ ! -d "$TARGET_ROOT" ]; then
+    echo "TARGET_ROOT exists and is not a directory: $TARGET_ROOT" >&2
+    exit 1
 fi
 
 resolve_profile() {
@@ -195,9 +215,9 @@ kind_suffix() {
 
 kind_target_dir() {
     case "$1" in
-        agents) echo "$HOME/$agents_target_dir" ;;
-        instructions) echo "$HOME/$instructions_target_dir" ;;
-        skills) echo "$HOME/$skills_target_dir" ;;
+        agents) echo "$TARGET_ROOT/$agents_target_dir" ;;
+        instructions) echo "$TARGET_ROOT/$instructions_target_dir" ;;
+        skills) echo "$TARGET_ROOT/$skills_target_dir" ;;
     esac
 }
 
@@ -310,7 +330,7 @@ elif [ "$PICK_GIVEN" = 1 ]; then
     parse_pick
     pick_items
 else
-    install_agent_entries "$SOURCE_DIR/skills" "$HOME/$skills_target_dir"
-    install_agent_entries "$SOURCE_DIR/agents" "$HOME/$agents_target_dir"
-    install_agent_entries "$SOURCE_DIR/instructions" "$HOME/$instructions_target_dir"
+    install_agent_entries "$SOURCE_DIR/skills" "$TARGET_ROOT/$skills_target_dir"
+    install_agent_entries "$SOURCE_DIR/agents" "$TARGET_ROOT/$agents_target_dir"
+    install_agent_entries "$SOURCE_DIR/instructions" "$TARGET_ROOT/$instructions_target_dir"
 fi
