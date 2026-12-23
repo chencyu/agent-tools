@@ -41,6 +41,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
+from . import copilot_remote
 from .endpoint import Endpoint, LocalPath, Tcp
 from .errors import SendError
 from .wire import Ahp, LspRpc, WebSocket
@@ -440,6 +441,21 @@ def find(name: str | None = None) -> list[Session]:
     return [s for s in sessions if name is None or s.name == name]
 
 
+def find_remote(name: str | None = None) -> list[copilot_remote.RemoteSession]:
+    """Mission Control sessions beyond this machine; those reachable locally are left out."""
+    local_sessions = find()
+    local_ids = {s.id for s in local_sessions}
+    for s in local_sessions:
+        if isinstance(s.route, _VscodeRoute):
+            local_ids.update(s.route.runtime_ids())
+    return [s for s in copilot_remote.find(name) if s.session_id not in local_ids]
+
+
+def is_remote(session_id: str) -> bool:
+    session_id = session_id.removeprefix(_VSCODE_SCHEME)
+    return not any(s.id == session_id for s in find())
+
+
 def send(session_id: str, text: str, *, mode: str = "immediate") -> str:
     """Queue *text* for the session with this id. Returns the message id.
 
@@ -454,6 +470,15 @@ def send(session_id: str, text: str, *, mode: str = "immediate") -> str:
     session = next((s for s in find() if s.id == session_id), None)
     if session is None:
         raise SendError(f"no live Copilot session with id {session_id!r}")
+    if session.host == "vscode":
+        try:
+            remote_target = copilot_remote.find_vscode_session(session.id)
+        except SendError:
+            remote_target = None
+        if remote_target is not None:
+            # VS Code binds a credential principal once a session receives a remote AHP turn;
+            # subsequent local IPC turns fail with AuthRequired (no relay authenticationScope).
+            return copilot_remote._send_ahp_cli(remote_target, text)
     return session.route.send(session.id, text, mode)
 
 

@@ -5,6 +5,11 @@
     agentmsg claude  list [--name NAME] [--json]
     agentmsg claude  send <session-id> "text" [--priority now|next|later] [--json]
 
+``claude`` covers the user's sessions on this machine and, through ``claude_remote``, their Remote
+Control and cloud sessions. A ``session_...`` id names one of the latter.
+``copilot`` covers the user's sessions on this machine and, through ``copilot_remote``, their
+online AHP ``remote-cli`` environments and steerable ``remote-app`` sessions.
+
 The SDK is always named by the caller. ``list`` turns a name into an id; ``send`` takes an id and
 nothing else, so there is no name-matching in the send path and nothing to guess at when two
 sessions share a title.
@@ -25,10 +30,8 @@ from pathlib import Path
 # name until its parent is on the path. That is what lets the tool run with no install.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from agentmsg import SDKS  # noqa: E402
+from agentmsg import SDKS, claude_remote, claude_sdk, copilot_remote, copilot_sdk  # noqa: E402
 from agentmsg.message import Sender, compose  # noqa: E402
-
-AGENTMSG = str(Path(__file__).resolve().parent)
 
 
 def _identify() -> tuple[Sender | None, str | None]:
@@ -42,7 +45,9 @@ def _identify() -> tuple[Sender | None, str | None]:
             problems.append(str(exc))
             continue
         if session is not None:
-            found.append(Sender(name, session.id, session.name))
+            remote_id = (getattr(session, "bridge_id", None) if name == claude_sdk.SDK
+                         else session.id)
+            found.append(Sender(name, session.id, session.name, remote_id))
     if len(found) == 1:
         return found[0], None
     if found:
@@ -62,8 +67,8 @@ def _parser() -> argparse.ArgumentParser:
     sending = sub.add_parser("send", help="send a message to one session id")
     sending.add_argument("session_id")
     sending.add_argument("text", nargs="?", help="message text; omit or '-' to read stdin")
-    sending.add_argument("--priority", choices=("now", "next", "later"), default="now",
-                         help="Claude Code only. now (default) preempts at the next tool "
+    sending.add_argument("--priority", choices=("now", "next", "later"),
+                         help="Claude Code on this machine only. now (default) preempts at the next tool "
                               "boundary; next waits for its own turn; later defers")
     sending.add_argument("--mode", choices=("immediate", "enqueue"), default="immediate",
                          help="Copilot only. immediate (default) is plain Enter: taken at the "
@@ -74,9 +79,14 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def _list(sdk, args: argparse.Namespace) -> int:
-    sessions = sdk.find(args.name)
+    sessions = list(sdk.find(args.name))
+    if sdk in (claude_sdk, copilot_sdk):
+        try:
+            sessions += sdk.find_remote(args.name)
+        except sdk.SendError as exc:
+            print(f"warning: sessions beyond this machine are not listed: {exc}", file=sys.stderr)
     if args.json:
-        print(json.dumps([{"id": s.id, "name": s.name, "sdk": s.sdk,
+        print(json.dumps([{"id": getattr(s, "session_id", s.id), "name": s.name, "sdk": s.sdk,
                            "host": getattr(s, "host", args.sdk), "status": s.status}
                           for s in sessions], ensure_ascii=False))
         return 0
@@ -88,15 +98,37 @@ def _list(sdk, args: argparse.Namespace) -> int:
     return 0
 
 
+def _send_remote_claude(session_id: str, text: str, sender: Sender | None) -> str:
+    known = sender or Sender("", "", "")
+    is_claude = known.sdk == claude_sdk.SDK
+    bridge_id = known.remote_id if is_claude else None
+    mode = claude_sdk.permission_class(known.id) if is_claude else None
+    return claude_remote.send(session_id, text,
+                              claude_remote.RemoteSender(known.name, bridge_id, mode))
+
+
 def _send(sdk, args: argparse.Namespace) -> int:
+    remote_claude = sdk is claude_sdk and sdk.is_remote(args.session_id)
+    remote_copilot = sdk is copilot_sdk and sdk.is_remote(args.session_id)
+    remote = remote_claude or remote_copilot
+    if remote_claude and args.priority:
+        raise sdk.SendError("--priority works only for a session on this machine")
     text = sys.stdin.read() if args.text in (None, "-") else args.text
     sender, problem = _identify()
     try:
-        text = compose(text, sender, AGENTMSG)
+        text = compose(text, sender, remote)
     except ValueError as exc:
         raise sdk.SendError(str(exc)) from exc
-    option = {"priority": args.priority} if args.sdk == "claude" else {"mode": args.mode}
-    message_id = sdk.send(args.session_id, text, **option)
+    if remote_claude:
+        message_id = _send_remote_claude(args.session_id, text, sender)
+    elif remote_copilot:
+        message_id = copilot_remote.send(args.session_id, text)
+    else:
+        option = ({"priority": args.priority or "now"} if sdk is claude_sdk
+                  else {"mode": args.mode})
+        message_id = sdk.send(args.session_id, text, **option)
+    if remote_claude and sender and sender.remote_id is None:
+        problem = "your session is not connected to Remote Control"
     if problem:
         print(f"warning: {problem}; the recipient cannot reply.", file=sys.stderr)
     if args.json:

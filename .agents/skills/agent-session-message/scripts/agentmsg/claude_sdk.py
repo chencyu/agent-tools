@@ -2,7 +2,8 @@
 
 Two operations, matching :mod:`copilot_sdk`:
 
-    find(name=None) -> [Session]          live sessions, optionally by name
+    find(name=None) -> [Session]          live sessions here, optionally by name
+    find_remote(name=None)                sessions beyond this machine; see claude_remote
     send(session_id, text, priority=...)  write a message to the inbox; returns its id
 
 Claude Code publishes one record per live session under ``~/.claude/sessions/<pid>.json``,
@@ -24,11 +25,13 @@ import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import claude_remote
 from .endpoint import LocalPath
 from .errors import SendError
 
 SDK = "claude"
 SESSIONS_DIR = Path.home() / ".claude" / "sessions"
+PROJECTS_DIR = Path.home() / ".claude" / "projects"
 #: Set by Claude Code in its agent's shells; the same id ``find`` reports.
 ENV_SESSION_ID = "CLAUDE_CODE_SESSION_ID"
 
@@ -51,6 +54,8 @@ class Session:
     pid: int
     address: str
     status: str | None = None
+    #: The session's address beyond this machine, while it is connected to Remote Control.
+    bridge_id: str | None = None
 
     def describe(self) -> str:
         state = f" {self.status}" if self.status else ""
@@ -85,13 +90,51 @@ def _session(record_path: Path) -> Session | None:
     if _token(pid, address) is None:
         return None
     return Session(id=session_id, name=record.get("name") or "", sdk=SDK, pid=pid,
-                   address=address, status=record.get("status"))
+                   address=address, status=record.get("status"),
+                   bridge_id=record.get("bridgeSessionId"))
 
 
 def find(name: str | None = None) -> list[Session]:
     """Live sessions with a reachable inbox, optionally filtered by exact name."""
     sessions = (_session(p) for p in SESSIONS_DIR.glob("*.json") if p.stem.isdigit())
     return [s for s in sessions if s is not None and (name is None or s.name == name)]
+
+
+def find_remote(name: str | None = None) -> list[claude_remote.RemoteSession]:
+    """Sessions reachable only through Claude's servers; those with an inbox here are left out."""
+    local = {s.bridge_id for s in find()}
+    return [s for s in claude_remote.find(name) if s.id not in local]
+
+
+def _local(session_id: str) -> Session | None:
+    """The session on this machine that *session_id* names, in either its local or remote form."""
+    bridge_id = claude_remote.normalize(session_id)
+    return next((s for s in find()
+                 if s.id == session_id or (bridge_id and s.bridge_id == bridge_id)), None)
+
+
+def is_remote(session_id: str) -> bool:
+    return claude_remote.normalize(session_id) is not None and _local(session_id) is None
+
+
+def permission_class(session_id: str) -> str | None:
+    """``bypass`` or ``prompting``, as the session's transcript last recorded it; None if it did not.
+
+    Plan mode can count as either, and is reported as the stricter ``prompting``.
+    """
+    mode = None
+    for transcript in PROJECTS_DIR.glob(f"*/{session_id}.jsonl"):
+        with transcript.open(encoding="utf-8", errors="replace") as lines:
+            for line in lines:
+                if '"permissionMode"' not in line:
+                    continue
+                try:
+                    mode = json.loads(line).get("permissionMode") or mode
+                except (ValueError, AttributeError):
+                    continue
+    if mode is None:
+        return None
+    return "bypass" if mode == "bypassPermissions" else "prompting"
 
 
 def _fingerprint(session_id: str, text: str) -> str:
@@ -147,10 +190,11 @@ def send(session_id: str, text: str, *, priority: str = "now") -> str:
     It is not translated into the Copilot runtime's ``immediate``: this one waits for a tool
     boundary, that one interrupts, and a sender choosing between runtimes should see that.
     """
-    _refuse_duplicate(session_id, text)
-    session = next((s for s in find() if s.id == session_id), None)
+    session = _local(session_id)
     if session is None:
         raise SendError(f"no live Claude Code session with id {session_id!r}")
+    session_id = session.id
+    _refuse_duplicate(session_id, text)
     token = _token(session.pid, session.address)
     if token is None:
         raise SendError(f"the key file for {session.address} is unreadable")

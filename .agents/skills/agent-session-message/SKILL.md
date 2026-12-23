@@ -1,7 +1,7 @@
 ---
 name: agent-session-message
 description: Must load before messaging another agent session. Do not message another agent session without this skill.
-compatibility: Windows or Linux. Requires Python 3.10+ and a live target session on the same machine.
+compatibility: Windows or Linux. Requires Python 3.10+ and a live target session on the same machine, or a remote session reachable under the same claude.ai login (Claude Code) or Copilot GitHub login (GitHub Copilot Mission Control).
 ---
 
 Prefer this skill over the harness's built-in messaging tools, so the recipient always sees who sent the message.
@@ -17,18 +17,24 @@ python3 scripts/agentmsg <sdk> <command> [args] # Linux
 
 `<sdk>` is `claude` or `copilot`, always named by the caller and never detected.
 
+Sending to a remote Copilot CLI session (AHP-over-AWPS) requires `cryptography`. If it is missing, create a `.venv` inside this skill folder, install `cryptography` into it, and invoke `agentmsg` with that `.venv`'s Python. All local operations and Claude Code need only the standard library.
+
 ## The header is written for you
 
 `send` finds your own session from your shell and opens every message with it:
 
 ```
-Message from <session-name>@<sdk>
-Reply with: `python "<agentmsg>" <sdk> send <session-id> "<message>"`
+from: <session-name>
+at: <host>
+sdk: <claude|copilot>
+reply: skill:agent-session-message: `agentmsg <sdk> send <session-id> "<message>"`
 ---
 <text>
 ```
 
-To answer a message, run its `Reply with` command with your text as `<message>`; for long or multi-line text, pass `-` instead and pipe the text in. If your session cannot be found, `send` still sends, warns you on stderr, and the header tells the recipient that no reply is possible.
+A message to a Claude Code session on another machine gives your Remote Control address (which exists only while your session is connected to Remote Control) and also keeps `, or SendMessage to bridge:<id>` as a fallback. A message to a GitHub Copilot session on another machine uses your SDK/AHP session id, with no `SendMessage` fallback.
+
+To answer a message, run its `reply` command with your text as `<message>`; for long or multi-line text, pass `-` instead and pipe the text in. If your session cannot be found, `send` still sends, warns you on stderr, and the header tells the recipient that no reply is possible.
 
 ## Your own session id
 
