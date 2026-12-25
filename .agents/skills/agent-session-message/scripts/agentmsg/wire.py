@@ -166,11 +166,24 @@ class LspRpc:
         while True:
             head, sep, rest = self._buf.partition(b"\r\n\r\n")
             if sep:
-                length = next((int(line.split(b":", 1)[1]) for line in head.split(b"\r\n")
-                               if line.lower().startswith(b"content-length:")), None)
-                if length is not None and len(rest) >= length:
-                    self._buf = rest[length:]
-                    return json.loads(rest[:length].decode("utf-8"))
+                raw_length = next((line.split(b":", 1)[1] for line in head.split(b"\r\n")
+                                   if line.lower().startswith(b"content-length:")), None)
+                if raw_length is not None:
+                    try:
+                        length = int(raw_length)
+                    except ValueError as exc:
+                        raise SendError("the endpoint returned an invalid Content-Length header") from exc
+                    if length < 0:
+                        raise SendError("the endpoint returned a negative Content-Length header")
+                    if len(rest) >= length:
+                        self._buf = rest[length:]
+                        try:
+                            message = json.loads(rest[:length].decode("utf-8"))
+                        except (UnicodeDecodeError, ValueError) as exc:
+                            raise SendError("the endpoint did not return valid JSON-RPC") from exc
+                        if not isinstance(message, dict):
+                            raise SendError("the endpoint did not return a JSON-RPC object")
+                        return message
             chunk = self._s.recv(65536)
             if not chunk:
                 raise SendError("the CLI server closed the connection")
