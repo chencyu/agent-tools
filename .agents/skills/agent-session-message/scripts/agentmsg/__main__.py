@@ -31,14 +31,20 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from agentmsg import SDKS, claude_remote, claude_sdk, copilot_remote, copilot_sdk  # noqa: E402
+from agentmsg.errors import SendError  # noqa: E402
 from agentmsg.message import Sender, compose  # noqa: E402
 
 
-def _identify() -> tuple[Sender | None, str | None]:
-    """The calling agent's own session, or None and why it could not be found."""
+def _identify(from_sdk: str | None = None) -> tuple[Sender | None, str | None]:
+    """The calling agent's own session, or None and why it could not be found.
+
+    Raises ``SendError`` when multiple live sessions share this shell and ``from_sdk`` is unset,
+    or when an explicit ``from_sdk`` cannot identify the calling session.
+    """
+    candidates = ((from_sdk, SDKS[from_sdk]),) if from_sdk is not None else SDKS.items()
     found: list[Sender] = []
     problems: list[str] = []
-    for name, sdk in SDKS.items():
+    for name, sdk in candidates:
         try:
             session = sdk.whoami()
         except sdk.SendError as exc:
@@ -51,8 +57,16 @@ def _identify() -> tuple[Sender | None, str | None]:
     if len(found) == 1:
         return found[0], None
     if found:
-        return None, "this shell belongs to more than one agent session"
-    return None, "; ".join(problems) or "not running inside an agent session"
+        choices = ", ".join(f"{s.sdk}: {s.id}" for s in found)
+        flags = " or ".join(f"--from-sdk {s.sdk}" for s in found)
+        raise SendError(
+            f"this shell belongs to more than one agent session ({choices}); "
+            f"re-run with {flags}"
+        )
+    reason = "; ".join(problems) or "not running inside an agent session"
+    if from_sdk is not None:
+        raise SendError(f"cannot identify caller as {from_sdk}: {reason}")
+    return None, reason
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -74,6 +88,9 @@ def _parser() -> argparse.ArgumentParser:
                          help="Copilot only. immediate (default) is plain Enter: taken at the "
                               "next boundary with anything else pending. enqueue is Ctrl+Enter: "
                               "the runtime hands over exactly one queued item per turn")
+    sending.add_argument("--from-sdk", choices=sorted(SDKS), default=None,
+                         help="caller's SDK for the reply header; detected automatically, "
+                              "override only when multiple agent sessions share this shell")
     sending.add_argument("--json", action="store_true")
     return parser
 
@@ -114,7 +131,7 @@ def _send(sdk, args: argparse.Namespace) -> int:
     if remote_claude and args.priority:
         raise sdk.SendError("--priority works only for a session on this machine")
     text = sys.stdin.read() if args.text in (None, "-") else args.text
-    sender, problem = _identify()
+    sender, problem = _identify(args.from_sdk)
     try:
         text = compose(text, sender, remote)
     except ValueError as exc:
